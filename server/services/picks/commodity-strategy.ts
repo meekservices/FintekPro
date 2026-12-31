@@ -30,7 +30,7 @@ import {
 import { telemetryBus } from "../engine-telemetry-bus";
 import { readDb as db } from "../../db";
 import { mcxCommodityQuotes, goldenPrices } from "@shared/schema/pricing";
-import { desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, or, sql } from "drizzle-orm";
 import {
 	computeLearnedSignalPenalty,
 	warmSignalWeightOverrides,
@@ -392,6 +392,7 @@ export class CommodityStrategy extends BaseStrategy {
 				.toUpperCase()
 				.replace("MCX_", "")
 				.replace("NCDEX_", "");
+			const compactId = cleanId.replace(/_/g, "");
 
 			// Check MCX benchmarks first (strictly reject static MCX_CMX_INSTITUTIONAL_BENCHMARK baseline 78250/91500/7250/825.50)
 			const mcxRes = await commodityMarketService.getCommodityBenchmarks();
@@ -400,12 +401,18 @@ export class CommodityStrategy extends BaseStrategy {
 				mcxRes.data?.commodities &&
 				mcxRes.meta?.source !== "MCX_CMX_INSTITUTIONAL_BENCHMARK"
 			) {
-				const match = mcxRes.data.commodities.find(
-					(c) =>
-						c.id === cleanId ||
-						c.mcxSymbol.toUpperCase() === cleanId ||
-						c.name.toUpperCase().includes(cleanId),
-				);
+				const match = mcxRes.data.commodities.find((c) => {
+					const cid = c.id.toUpperCase();
+					const mSym = c.mcxSymbol.toUpperCase();
+					const mCompact = mSym.replace(/_/g, "");
+					return (
+						cid === cleanId ||
+						cid.replace(/_/g, "") === compactId ||
+						mSym === cleanId ||
+						mCompact === compactId ||
+						c.name.toUpperCase().includes(cleanId)
+					);
+				});
 				if (match && match.mcxPrice > 0 && !STATIC_MCX_BASELINE_PRICES.has(match.mcxPrice)) {
 					return match.mcxPrice;
 				}
@@ -416,27 +423,83 @@ export class CommodityStrategy extends BaseStrategy {
 				persistToDb: false,
 			});
 			if (ncdexRes.success && ncdexRes.data?.commodities) {
-				const match = ncdexRes.data.commodities.find(
-					(c) =>
-						c.id === cleanId ||
-						c.tradingSymbol.toUpperCase() === cleanId ||
-						c.name.toUpperCase().includes(cleanId),
-				);
+				const match = ncdexRes.data.commodities.find((c) => {
+					const cid = c.id.toUpperCase();
+					const tSym = c.tradingSymbol.toUpperCase();
+					const tCompact = tSym.replace(/_/g, "");
+					return (
+						cid === cleanId ||
+						cid.replace(/_/g, "") === compactId ||
+						tSym === cleanId ||
+						tCompact === compactId ||
+						c.name.toUpperCase().includes(cleanId)
+					);
+				});
 				if (match && match.price > 0) {
 					return match.price;
 				}
 			}
 
-			// Check mcx_commodity_quotes database table
-			const dbQuote = await db
-				.select({ price: mcxCommodityQuotes.price })
+			// Check active mcx_commodity_quotes, prioritizing live non-MCX_SPOT futures LTPs over static spot baselines
+			const dbQuotes = await db
+				.select({
+					price: mcxCommodityQuotes.price,
+					source: mcxCommodityQuotes.source,
+					syncedAt: mcxCommodityQuotes.syncedAt,
+				})
 				.from(mcxCommodityQuotes)
-				.where(eq(mcxCommodityQuotes.commoditySymbol, cleanId))
+				.where(
+					and(
+						eq(mcxCommodityQuotes.isActive, true),
+						or(
+							eq(mcxCommodityQuotes.commoditySymbol, cleanId),
+							eq(mcxCommodityQuotes.commoditySymbol, compactId),
+						),
+					),
+				)
 				.orderBy(desc(mcxCommodityQuotes.syncedAt))
-				.limit(1);
+				.limit(10);
 
-			if (dbQuote.length > 0 && Number(dbQuote[0].price) > 0) {
-				return Number(dbQuote[0].price);
+			const liveFuturesQuote = dbQuotes.find((q) => {
+				const p = Number(q.price);
+				return Number.isFinite(p) && p > 0 && q.source !== "MCX_SPOT" && !STATIC_MCX_BASELINE_PRICES.has(p);
+			});
+			if (liveFuturesQuote) {
+				return Number(liveFuturesQuote.price);
+			}
+			const nonBaselineSpotQuote = dbQuotes.find((q) => {
+				const p = Number(q.price);
+				return Number.isFinite(p) && p > 0 && !STATIC_MCX_BASELINE_PRICES.has(p);
+			});
+			if (nonBaselineSpotQuote) {
+				return Number(nonBaselineSpotQuote.price);
+			}
+
+			// Tier-4 fallback: recent unflagged golden_prices (last 7 days)
+			const sevenDaysAgo = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+			const gpRows = await db
+				.select({ price: goldenPrices.price })
+				.from(goldenPrices)
+				.where(
+					and(
+						eq(goldenPrices.isFlagged, false),
+						gte(goldenPrices.priceDate, sevenDaysAgo),
+						or(
+							eq(goldenPrices.symbol, cleanId),
+							eq(goldenPrices.symbol, compactId),
+							eq(goldenPrices.isin, `MCX_${cleanId}`),
+							eq(goldenPrices.isin, `MCX_${compactId}`),
+						),
+					),
+				)
+				.orderBy(desc(goldenPrices.priceDate))
+				.limit(5);
+			const validGp = gpRows.find((r) => {
+				const p = Number(r.price);
+				return Number.isFinite(p) && p > 0 && !STATIC_MCX_BASELINE_PRICES.has(p);
+			});
+			if (validGp) {
+				return Number(validGp.price);
 			}
 
 			return null;

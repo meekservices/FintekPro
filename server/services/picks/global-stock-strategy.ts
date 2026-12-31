@@ -170,7 +170,7 @@ function scoreGlobalStock(stock: any): number {
 	else if (pe >= 35 && pe < 50) score += 5;
 	else if (pe > 60) score -= 5; // overvalued territory
 
-	// Sector cycle preference (AI/Semiconductor supercycle + defensive)
+	// Sector cycle preference (AI/Semiconductor supercycle + global blue-chip sectors)
 	const sector = (stock.sector || "").toLowerCase();
 	if (sector.includes("semiconductor")) score += 15;
 	else if (sector.includes("technology") || sector.includes("tech"))
@@ -178,11 +178,17 @@ function scoreGlobalStock(stock: any): number {
 	else if (sector.includes("communication")) score += 10;
 	else if (sector.includes("healthcare") || sector.includes("pharma"))
 		score += 8;
+	else if (sector.includes("financial")) score += 8;
 	else if (sector.includes("consumer")) score += 6;
 	else if (sector.includes("luxury")) score += 5;
 
 	// Market preference: US markets have deeper liquidity for Indian investors
-	if (stock.market === "us") score += 5;
+	if (stock.market === "us" || stock.market === "US") score += 5;
+
+	// Mega/large-cap quality recognition (`global_instruments.market_cap` is stored in USD billions)
+	const mcapB = Number.parseFloat(String(stock.marketCap ?? stock.market_cap ?? "0"));
+	if (mcapB >= 100) score += 12;
+	else if (mcapB >= 20) score += 8;
 
 	// Market cap proxy: higher price generally = more established (for global large caps)
 	const price = Number.parseFloat(
@@ -191,24 +197,16 @@ function scoreGlobalStock(stock: any): number {
 	if (price > 300) score += 5;
 	else if (price > 100) score += 3;
 
-	// ── Fix 9: USD/INR Currency risk flag ─────────────────────────────────────────
-	// When INR depreciates sharply vs USD, Indian investors effectively pay
-	// more for US stocks than their USD price suggests. This is a hidden cost
-	// most advisors don't account for in pick selection.
-	//
-	// USD_INR_CURRENT is set by the daily enrichment scheduler (or falls back
-	// to 84.5, the approximate rate as of July 2026).
-	// USD_INR_3M is the rate 3 months ago (used for trend direction).
-	//
-	// Adjustment: only applied to USD-denominated global picks.
-	if (stock.currency === "USD" || stock.market === "us") {
-		const currentRate = Number(process.env.USD_INR_CURRENT || "92.32");
-		const rate3mAgo = Number(process.env.USD_INR_3M || "83.0");
+	// USD/INR Currency risk adjustment — only applied when BOTH live rate and 3M anchor are explicitly configured
+	// (avoids hardcoded 92.32 vs 83.0 permanently penalizing every US equity by -15 pts).
+	if (stock.currency === "USD" || stock.market === "us" || stock.market === "US") {
+		const currentRate = Number(process.env.USD_INR_CURRENT || "0");
+		const rate3mAgo = Number(process.env.USD_INR_3M || "0");
 		if (currentRate > 0 && rate3mAgo > 0) {
 			const depreciation = ((currentRate - rate3mAgo) / rate3mAgo) * 100;
-			if (depreciation > 5) score -= 15;       // INR fell >5% in 3M — significant FX headwind
-			else if (depreciation > 3) score -= 8;   // INR fell 3-5% — moderate FX headwind
-			else if (depreciation < -2) score += 5;  // INR strengthened — global picks are cheaper
+			if (depreciation > 5) score -= 12;
+			else if (depreciation > 3) score -= 6;
+			else if (depreciation < -2) score += 5;
 		}
 	}
 
@@ -305,18 +303,18 @@ export class GlobalStockStrategy extends BaseStrategy {
 				.map((s) => ({ s, score: scoreGlobalStock(s) }))
 				.sort((a, b) => b.score - a.score);
 
-			// Scale calibrated category-isolated threshold proportionally to global stock strategy's ~75-pt max range
+			// Scale calibrated category-isolated threshold proportionally to global stock strategy's achievable score range
 			const rawGlobalThreshold =
 				typeof context.minThreshold === "number"
 					? context.minThreshold
 					: await scorerCalibrationService.getCategoryThreshold("global_stocks").catch(() => undefined);
 			const scaledGlobalThreshold =
-				typeof rawGlobalThreshold === "number" ? rawGlobalThreshold * 0.75 : undefined;
+				typeof rawGlobalThreshold === "number" ? Math.min(44, rawGlobalThreshold * 0.65) : undefined;
 			const scored = selectThresholdQualifiedCandidates(
 				allScored,
 				(item) => item.score,
 				scaledGlobalThreshold,
-				20,
+				30,
 			);
 
 			if (scored.length === 0) {

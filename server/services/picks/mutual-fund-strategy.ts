@@ -136,6 +136,9 @@ export class MutualFundStrategy extends BaseStrategy {
 				logger.warn(`[MFStrategy] Category dedup failed (non-fatal): ${dedupErr instanceof Error ? dedupErr.message : String(dedupErr)}`);
 			}
 
+			// Scale calibrated threshold proportionally to MF strategy's achievable AMFI/Regular-plan score range
+			const scaledMfThreshold =
+				typeof context.minThreshold === "number" ? Math.min(46, context.minThreshold * 0.72) : undefined;
 			const scoredFunds = selectThresholdQualifiedCandidates(
 				categoryDedupFunds
 					.map((fund) => ({
@@ -144,7 +147,7 @@ export class MutualFundStrategy extends BaseStrategy {
 					}))
 					.sort((a, b) => b.score - a.score),
 				(item) => item.score,
-				context.minThreshold,
+				scaledMfThreshold,
 				30,
 			);
 
@@ -263,50 +266,51 @@ export class MutualFundStrategy extends BaseStrategy {
 			: 0;
 		if (smartRating >= 5) score += 25;
 		else if (smartRating >= 3) score += 15;
-		// ── Fix 5: CRISIL null gate ─────────────────────────────────────────────
-		// Unrated funds get 0 bonus; they should also be penalised to prevent them
-		// from competing equally against rated funds on other dimensions alone.
-		else if (smartRating === 0) score -= 10; // unrated = unknown quality
+		// Only penalize explicitly low-rated funds (1-2★); unrated AMFI-synced funds remain neutral.
+		else if (smartRating > 0 && smartRating <= 2) score -= 10;
 
 		// ── Fix 4: 3Y consistency gate ──────────────────────────────────────────
 		// Penalise funds that lack a 3Y track record (new funds).
 		const returns3y = fund.returns3y ? Number.parseFloat(fund.returns3y) : null;
 		if (returns3y === null) score -= 15;
 
-		// Data quality check: count how many metrics are available
+		// Data quality check: reward populated 1Y+3Y return disclosure; penalize sparse rows
 		let keyMetricsCount = 0;
 		if (fund.returns1y) keyMetricsCount++;
 		if (fund.returns3y) keyMetricsCount++;
 		if (fund.expenseRatio) keyMetricsCount++;
 		if (keyMetricsCount < 2) score -= 10; // Low transparency
+		else if (fund.returns1y && fund.returns3y) score += 8;
 
 		const returns1y = fund.returns1y ? Number.parseFloat(fund.returns1y) : 0;
+		if (returns1y > 0 && returns3y !== null && returns3y > 0) {
+			score += 18; // Baseline investable positive multi-year compounder
+		}
 
 		// ── Fix F: Category risk-adjusted return (relative outperformance) ─────────────
-		// Compare fund's 1Y return to SEBI category benchmark average.
-		// Source: AMFI industry averages — updated quarterly (last: July 2026).
+		// Compare fund's 1Y return to SEBI category full-cycle CAGR benchmark average.
 		// Funds outperforming their category by >3% get a premium score boost.
 		const CATEGORY_BENCHMARKS: Record<string, number> = {
 			// Equity
-			"Large Cap Fund": 18.5,
-			"Mid Cap Fund": 26.0,
-			"Small Cap Fund": 28.0,
-			"Flexi Cap Fund": 22.0,
-			"Multi Cap Fund": 23.5,
-			"Large & Mid Cap Fund": 21.0,
-			"ELSS": 20.5,
-			"Focused Fund": 21.5,
-			"Sectoral/Thematic": 24.0,
+			"Large Cap Fund": 12.5,
+			"Mid Cap Fund": 15.5,
+			"Small Cap Fund": 16.5,
+			"Flexi Cap Fund": 13.5,
+			"Multi Cap Fund": 14.0,
+			"Large & Mid Cap Fund": 14.0,
+			"ELSS": 13.5,
+			"Focused Fund": 13.0,
+			"Sectoral/Thematic": 14.5,
 			// Hybrid
-			"Aggressive Hybrid Fund": 18.0,
-			"Balanced Advantage Fund": 14.0,
-			"Conservative Hybrid Fund": 10.0,
-			"Arbitrage Fund": 8.0,
+			"Aggressive Hybrid Fund": 11.5,
+			"Balanced Advantage Fund": 10.0,
+			"Conservative Hybrid Fund": 8.5,
+			"Arbitrage Fund": 7.0,
 			// Debt
-			"Short Duration Fund": 7.5,
-			"Medium Duration Fund": 7.8,
-			"Long Duration Fund": 9.0,
-			"Dynamic Bond Fund": 8.2,
+			"Short Duration Fund": 7.2,
+			"Medium Duration Fund": 7.5,
+			"Long Duration Fund": 8.5,
+			"Dynamic Bond Fund": 8.0,
 			"Credit Risk Fund": 8.5,
 			"Liquid Fund": 7.2,
 			"Overnight Fund": 6.8,

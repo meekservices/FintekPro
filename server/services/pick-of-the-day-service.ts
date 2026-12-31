@@ -2190,7 +2190,7 @@ export class PickOfTheDayService {
 
 						const isPrincipalProtected =
 							category === "fixed_deposits" ||
-							(!isCreditStrategy && stoplossPrice >= recoPrice && recoPrice > 0);
+							prevMetrics?.isPrincipalProtected === true;
 
 						if (isCreditStrategy) {
 							hitTarget = (useIntradayExtremes && dayLow != null && dayLow <= targetPrice) || livePrice <= targetPrice;
@@ -2255,14 +2255,14 @@ export class PickOfTheDayService {
 								: (useIntradayExtremes && dayHigh != null && dayHigh >= targetPrice ? targetPrice : Math.max(livePrice, targetPrice));
 							exitReturnPct = isCreditStrategy
 								? ((recoPrice - exitPrice) / recoPrice) * 100
-								: ((exitPrice - recoPrice) / recoPrice) * 100;
+								: Math.max(-100, ((exitPrice - recoPrice) / recoPrice) * 100);
 						} else if (newStatus === "stoploss_hit") {
 							exitPrice = isCreditStrategy
 								? (useIntradayExtremes && dayHigh != null && dayHigh >= stoplossPrice ? stoplossPrice : Math.max(livePrice, stoplossPrice))
 								: (useIntradayExtremes && dayLow != null && dayLow <= stoplossPrice ? stoplossPrice : Math.min(livePrice, stoplossPrice));
 							exitReturnPct = isCreditStrategy
 								? ((recoPrice - exitPrice) / recoPrice) * 100
-								: ((exitPrice - recoPrice) / recoPrice) * 100;
+								: Math.max(-100, ((exitPrice - recoPrice) / recoPrice) * 100);
 						}
 
 						let exitAnalysis = null;

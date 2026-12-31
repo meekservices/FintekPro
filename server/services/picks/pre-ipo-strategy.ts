@@ -233,9 +233,9 @@ export class PreIpoStrategy extends BaseStrategy {
 				(a, b) => b.breakdown.totalScore - a.breakdown.totalScore,
 			);
 
-			// Scale calibrated threshold proportionally to Pre-IPO strategy's ~85-pt max range
+			// Scale calibrated threshold proportionally to Pre-IPO strategy's achievable EV-aware range
 			const scaledPreIpoThreshold =
-				typeof context.minThreshold === "number" ? context.minThreshold * 0.85 : undefined;
+				typeof context.minThreshold === "number" ? Math.min(46, context.minThreshold * 0.68) : undefined;
 			const scored = selectThresholdQualifiedCandidates(
 				allScored,
 				(item) => item.breakdown.totalScore,

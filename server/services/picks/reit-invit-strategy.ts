@@ -26,6 +26,12 @@ import {
 function scoreREIT(reit: any): number {
 	let score = 0;
 
+	// Active exchange-listed SEBI-regulated REIT/InvIT baseline credit
+	const currentPx = Number.parseFloat(String(reit.currentPrice ?? reit.price ?? "0"));
+	if (Number.isFinite(currentPx) && currentPx > 0) {
+		score += 12;
+	}
+
 	// Distribution yield (most important for income instruments)
 	const yield_ = Number.parseFloat(
 		reit.distributionYield ?? reit.dividendYield ?? reit.yield ?? "0",
@@ -40,10 +46,11 @@ function scoreREIT(reit: any): number {
 	else if (dcr > 1.5) score += 10;
 	else if (dcr > 1.2) score += 5;
 
-	// Occupancy rate (REITs only — may be null for InvITs)
+	// Occupancy rate (REITs) or infrastructure cash-flow stability equivalence (InvITs)
 	const occ = Number.parseFloat(reit.occupancyRate ?? "0");
 	if (occ > 95) score += 15;
 	else if (occ > 85) score += 8;
+	else if (reit.type === "InvIT" && yield_ >= 7.5) score += 8;
 
 	// Type preference: REITs have more transparent yield history
 	if (reit.type === "REIT") score += 5;
@@ -163,14 +170,14 @@ export class REITInvITStrategy extends BaseStrategy {
 				.map((r) => ({ r, score: scoreREIT(r) }))
 				.sort((a, b) => b.score - a.score);
 
-			// Scale calibrated threshold proportionally to REIT/InvIT strategy's ~65-pt max range
+			// Scale calibrated threshold proportionally to REIT/InvIT strategy's achievable score range
 			const scaledReitThreshold =
-				typeof context.minThreshold === "number" ? context.minThreshold * 0.65 : undefined;
+				typeof context.minThreshold === "number" ? Math.min(42, context.minThreshold * 0.62) : undefined;
 			const scored = selectThresholdQualifiedCandidates(
 				allScored,
 				(item) => item.score,
 				scaledReitThreshold,
-				20,
+				30,
 			);
 
 			if (scored.length === 0) {

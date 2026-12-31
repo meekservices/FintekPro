@@ -94,6 +94,20 @@ export function sanitizeClosedPickReturnPct(
   if (cat === "listed_stocks" && Math.abs(rawReturnPct) > 150) {
     return { valid: false, value: 0, reason: "outlier_return_anomaly" };
   }
+  if (cat === "derivatives" && (rawReturnPct > 250 || rawReturnPct < -100)) {
+    return { valid: false, value: 0, reason: "derivative_lot_size_or_quote_outlier" };
+  }
+  if (
+    (cat === "commodities" ||
+      cat === "reits_invits" ||
+      cat === "bonds" ||
+      cat === "sgb" ||
+      cat === "unlisted" ||
+      cat === "pre_ipo") &&
+    Math.abs(rawReturnPct) > 150
+  ) {
+    return { valid: false, value: 0, reason: "outlier_return_anomaly" };
+  }
   return { valid: true, value: rawReturnPct };
 }
 

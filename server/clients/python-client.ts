@@ -292,7 +292,7 @@ export async function getDetailedPythonHealth(): Promise<DetailedPythonHealth> {
 		const res = await fetch(`${baseUrl}/health`, {
 			method: "GET",
 			headers: { "Content-Type": "application/json" },
-			signal: AbortSignal.timeout(10_000),
+			signal: AbortSignal.timeout(25_000),
 		});
 		const latencyMs = Date.now() - start;
 		if (res.ok) {
@@ -353,7 +353,7 @@ export async function probePythonHealth(): Promise<boolean> {
 		const res = await fetch(url, {
 			method: "GET",
 			headers: { "Content-Type": "application/json" },
-			signal: AbortSignal.timeout(10_000),
+			signal: AbortSignal.timeout(25_000),
 		});
 		if (res.ok) {
 			const json = await res.json().catch(() => ({}));
@@ -401,7 +401,7 @@ export function startPythonKeepAlive(): void {
 		try {
 			const res = await fetch(`${baseUrl}/health`, {
 				method: "GET",
-				signal: AbortSignal.timeout(8_000),
+				signal: AbortSignal.timeout(25_000),
 			});
 			if (res.ok) {
 				if (!lastWasHealthy) {
@@ -543,7 +543,7 @@ export async function callPython<T = any>(
 	method: "GET" | "POST" = "GET",
 	body?: unknown,
 	userForToken?: any,
-	timeoutMs = 8000,
+	timeoutMs = 20_000,
 ): Promise<T | null> {
 	const baseUrl = getBaseUrl();
 	if (!baseUrl) return null;

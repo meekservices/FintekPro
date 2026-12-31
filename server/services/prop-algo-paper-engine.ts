@@ -1821,6 +1821,7 @@ export function evaluateSpreadExpectancyGate(params: {
 	maxProfitInr: number;
 	maxLossInr: number;
 	slippageBpsPerLeg?: number;
+	structureType?: "NET_CREDIT" | "NET_DEBIT";
 }): {
 	roundTripFrictionInr: number;
 	expectedValueNetInr: number;
@@ -1850,7 +1851,14 @@ export function evaluateSpreadExpectancyGate(params: {
 	);
 	const rewardToFrictionRatio =
 		roundTripFrictionInr > 0 ? Number((params.maxProfitInr / roundTripFrictionInr).toFixed(2)) : 99;
-	const passed = expectedValueNetInr > 0 && params.maxProfitInr >= 2.5 * roundTripFrictionInr;
+	const minPopRequired = params.structureType === "NET_CREDIT" ? 58 : 45;
+	const isFourLegCondor = params.legs.length >= 4;
+	const minNetEvInr = isFourLegCondor ? Math.max(400, roundTripFrictionInr * 1.25) : 0;
+	const popPassed = params.popPct >= minPopRequired;
+	const evPassed = isFourLegCondor
+		? expectedValueNetInr >= minNetEvInr
+		: expectedValueNetInr > 0;
+	const passed = popPassed && evPassed && params.maxProfitInr >= 2.5 * roundTripFrictionInr;
 
 	return {
 		roundTripFrictionInr,
@@ -1859,8 +1867,37 @@ export function evaluateSpreadExpectancyGate(params: {
 		passed,
 		reason: passed
 			? `Expectancy Gate Passed: E_net=+₹${expectedValueNetInr} (POP ${params.popPct}%, MaxProfit ₹${params.maxProfitInr.toFixed(0)} = ${rewardToFrictionRatio}x friction ₹${roundTripFrictionInr})`
-			: `Expectancy Gate Rejected: E_net=₹${expectedValueNetInr} (MaxProfit ₹${params.maxProfitInr.toFixed(0)} vs friction ₹${roundTripFrictionInr}, ratio ${rewardToFrictionRatio}x < 2.5x)`,
+			: !popPassed
+				? `Expectancy Gate Rejected: POP ${params.popPct}% < ${minPopRequired}% minimum for ${params.structureType ?? "option spread"}`
+				: `Expectancy Gate Rejected: E_net=₹${expectedValueNetInr} < ₹${minNetEvInr.toFixed(0)} (MaxProfit ₹${params.maxProfitInr.toFixed(0)} vs friction ₹${roundTripFrictionInr}, ratio ${rewardToFrictionRatio}x)`,
 	};
+}
+
+/**
+ * Purpose: Normalizes ROIC metrics that may be stored either as a decimal ratio (e.g. 0.203 for 20.3%)
+ *          or as a percentage number (e.g. 22.4 for 22.4%) into consistent percentage units.
+ * Inputs:  raw (unknown value from daily_picks.key_metrics.roic).
+ * Outputs: Non-negative percentage rounded to 2 decimal places (0 if missing/invalid/non-positive).
+ * Edge cases: Values in (0, 1.5] are multiplied by 100; values > 1.5 are treated as already in percent.
+ */
+export function normalizeRoicPercent(raw: unknown): number {
+	const n = Number(raw);
+	if (!Number.isFinite(n) || n <= 0) return 0;
+	return n <= 1.5 ? Number((n * 100).toFixed(2)) : Number(n.toFixed(2));
+}
+
+/**
+ * Purpose: Blocks opening new NSE option spread baskets late on expiry day so EXPIRY_DAY_1445_STT_GUARD
+ *          cannot immediately trigger a same-cycle re-entry on the expiring contract.
+ * Inputs:  now (Date, defaults to current wall clock).
+ * Outputs: true on Thursday (NSE expiry day) at or after 14:30 IST.
+ * Edge cases: Uses explicit UTC+5:30 IST offset so container TZ settings cannot break the freeze.
+ */
+export function isExpiryDayNewOptionEntryBlocked(now: Date = new Date()): boolean {
+	const istDate = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+	const isThursdayIst = istDate.getUTCDay() === 4;
+	const minsIst = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
+	return isThursdayIst && minsIst >= 14 * 60 + 30;
 }
 
 /**
@@ -2622,6 +2659,7 @@ export function buildSequencedOptionSpreadBasket(params: {
 		maxProfitInr,
 		maxLossInr,
 		slippageBpsPerLeg: params.slippageBpsPerLeg,
+		structureType,
 	});
 
 	const hasBuyHedge = sequencedLegs.some((l) => l.side === "buy" && l.executionPhase === 1);
@@ -3518,6 +3556,16 @@ class PropAlgoPaperEngine {
 		marketFilter: "all" | "india" | "us" = "all",
 	): Promise<{ refreshed: number; skippedFresh: boolean }> {
 		const startMs = Date.now();
+		if (marketFilter === "all") {
+			const [inRes, usRes] = await Promise.all([
+				this.refreshDeskAlgoSignalsIfStale("india"),
+				this.refreshDeskAlgoSignalsIfStale("us"),
+			]);
+			return {
+				refreshed: inRes.refreshed + usRes.refreshed,
+				skippedFresh: inRes.skippedFresh && usRes.skippedFresh,
+			};
+		}
 		try {
 			const targetSeeds = DEFAULT_ENGINE_SEEDS.filter((seed) => {
 				if (marketFilter === "india") {
@@ -3527,8 +3575,7 @@ class PropAlgoPaperEngine {
 						seed.engineId === "bharat-alpha-baskets"
 					);
 				}
-				if (marketFilter === "us") return US_ENGINE_IDS.has(seed.engineId);
-				return seed.engineId !== "long-short-derivatives";
+				return US_ENGINE_IDS.has(seed.engineId);
 			});
 			const prioritizedSymbols =
 				marketFilter === "india"
@@ -3592,34 +3639,36 @@ class PropAlgoPaperEngine {
 	}
 
 	/**
-	 * Auto-refreshes `algo_signals` for the active prop universe when recent signals (<6h) are absent,
-	 * ensuring US Alpaca and India core pods never starve on an empty `algo_signals` table.
+	 * Auto-refreshes `algo_signals` independently for both active India and US prop universes
+	 * whenever a region lacks fresh (<2h) signals, preventing fresh US rows from starving India pods.
+	 * Purpose: Ensures `model-portfolio-core`, India pods, and US Alpaca pods all receive live signals.
+	 * Inputs: activeSeeds (list of enabled prop engine seeds).
+	 * Outputs: Promise<void> (non-fatal on provider/DB timeouts).
+	 * Edge cases: Skips empty seed lists and isolates India/US refreshes with a 15s guard.
 	 */
 	private async ensureFreshPropUniverseSignals(
 		activeSeeds: ReadonlyArray<(typeof DEFAULT_ENGINE_SEEDS)[number]>,
 	): Promise<void> {
 		try {
-			const sixHoursAgo = new Date(Date.now() - 6 * 3600 * 1000);
-			const freshExisting = await readDb
-				.select({ id: algoSignals.id })
-				.from(algoSignals)
-				.where(and(isNull(algoSignals.userId), gte(algoSignals.createdAt, sixHoursAgo)))
-				.limit(1);
-			if (freshExisting.length > 0) return;
+			const hasIndiaSeeds = activeSeeds.some(
+				(s) =>
+					s.engineId === "model-portfolio-core" ||
+					s.engineId === "potd-tactical-alpha" ||
+					s.engineId === "bharat-alpha-baskets",
+			);
+			const hasUsSeeds = activeSeeds.some((s) => US_ENGINE_IDS.has(s.engineId));
+			const tasks: Array<Promise<{ refreshed: number; skippedFresh: boolean }>> = [];
+			if (hasIndiaSeeds) {
+				tasks.push(this.refreshDeskAlgoSignalsIfStale("india"));
+			}
+			if (hasUsSeeds) {
+				tasks.push(this.refreshDeskAlgoSignalsIfStale("us"));
+			}
+			if (tasks.length === 0) return;
 
-			const symbols = Array.from(
-				new Set(
-					activeSeeds
-						.filter((s) => s.engineId !== "long-short-derivatives")
-						.flatMap((s) => [...s.universe]),
-				),
-			).slice(0, 18);
-			if (symbols.length === 0) return;
-
-			const { algoSignalEngine } = await import("./algo-signal-engine");
 			await Promise.race([
-				algoSignalEngine.generateSignals(symbols, null, "moderate", "short"),
-				new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
+				Promise.allSettled(tasks),
+				new Promise<null>((resolve) => setTimeout(() => resolve(null), 15_000)),
 			]);
 		} catch (err: unknown) {
 			logger.debug("[PropAlgoPaperEngine] Non-fatal prop universe signal refresh skipped", {
@@ -3667,13 +3716,56 @@ class PropAlgoPaperEngine {
 					.orderBy(desc(dailyPicks.confidenceScore), desc(dailyPicks.recoDate))
 					.limit(20);
 
-				// Boost picks carrying high empirical ROIC (>18%, proven 1.49x lift in PickOutcomeAnalyzer)
+				// Load fresh (<12h) pending desk algo_signals for NSE buy-confluence / sell-veto gating
+				const algoBuyBySym = new Map<string, number>();
+				const algoSellBySym = new Set<string>();
+				try {
+					const twelveHoursAgo = new Date(Date.now() - 12 * 3600 * 1000);
+					const pickSyms = picks
+						.map((p) => p.symbol)
+						.filter((s): s is string => typeof s === "string" && s.length > 0);
+					if (pickSyms.length > 0) {
+						const sigRows = await readDb
+							.select({
+								symbol: algoSignals.symbol,
+								signal: algoSignals.signal,
+								confidenceScore: algoSignals.confidenceScore,
+							})
+							.from(algoSignals)
+							.where(
+								and(
+									isNull(algoSignals.userId),
+									eq(algoSignals.status, "pending"),
+									gte(algoSignals.createdAt, twelveHoursAgo),
+									inArray(algoSignals.symbol, pickSyms),
+								),
+							);
+						for (const sr of sigRows) {
+							const symU = sr.symbol.toUpperCase();
+							const conf = Number(sr.confidenceScore ?? 0);
+							if (sr.signal === "sell" && conf >= 60) {
+								algoSellBySym.add(symU);
+							} else if (sr.signal === "buy" && conf >= 60) {
+								algoBuyBySym.set(symU, Math.max(algoBuyBySym.get(symU) ?? 0, conf));
+							}
+						}
+					}
+				} catch {
+					/* non-fatal algo confluence lookup */
+				}
+
+				// Boost picks carrying high empirical ROIC (>=18%, normalized from decimal or %) and active NSE BUY confluence
 				const rankedPicks = [...picks].sort((a, b) => {
 					const kmA = (a.keyMetrics as Record<string, unknown> | null) ?? {};
 					const kmB = (b.keyMetrics as Record<string, unknown> | null) ?? {};
-					const roicA = Number(kmA.roic ?? 0) >= 18 ? 8 : 0;
-					const roicB = Number(kmB.roic ?? 0) >= 18 ? 8 : 0;
-					return (Number(b.confidenceScore ?? 0) + roicB) - (Number(a.confidenceScore ?? 0) + roicA);
+					const roicA = normalizeRoicPercent(kmA.roic) >= 18 ? 8 : 0;
+					const roicB = normalizeRoicPercent(kmB.roic) >= 18 ? 8 : 0;
+					const algoA = a.symbol && algoBuyBySym.has(a.symbol.toUpperCase()) ? 10 : 0;
+					const algoB = b.symbol && algoBuyBySym.has(b.symbol.toUpperCase()) ? 10 : 0;
+					return (
+						Number(b.confidenceScore ?? 0) + roicB + algoB -
+						(Number(a.confidenceScore ?? 0) + roicA + algoA)
+					);
 				});
 
 				const symbolsToLookup = rankedPicks
@@ -3690,8 +3782,10 @@ class PropAlgoPaperEngine {
 				for (const pick of rankedPicks) {
 					const sym = pick.symbol;
 					if (!sym || heldSymbols.has(sym)) continue;
+					const symUpper = sym.toUpperCase();
+					if (algoSellBySym.has(symUpper)) continue;
 					const quote = priceMap.get(sym);
-					if (!quote) continue;
+					if (!quote || quote.dayChangePct < -1.5) continue;
 					const confScore = Number(pick.confidenceScore ?? 0);
 					if (
 						(regime === "TRENDING_BEARISH" || regime === "CRISIS_SHOCK") &&
@@ -3701,6 +3795,11 @@ class PropAlgoPaperEngine {
 					}
 					const sl = Number(pick.stoplossPrice);
 					const tgt = Number(pick.targetPrice);
+					// Require >= 4.5% remaining upside to target so expected move comfortably exceeds NSE delivery friction
+					if (Number.isFinite(tgt) && tgt > quote.price) {
+						const remainingUpsidePct = ((tgt - quote.price) / quote.price) * 100;
+						if (remainingUpsidePct < 4.5) continue;
+					}
 					// Enforce minimum 2.8% stop-loss breathing room so noise dips do not stop out tactical entries
 					const minSafeStop = Number((quote.price * 0.972).toFixed(4));
 					const effectiveStop =
@@ -3708,19 +3807,21 @@ class PropAlgoPaperEngine {
 							? Math.min(sl, minSafeStop)
 							: minSafeStop;
 					const km = (pick.keyMetrics as Record<string, unknown> | null) ?? {};
-					const roicVal = Number(km.roic ?? 0);
+					const roicPct = normalizeRoicPercent(km.roic);
+					const hasAlgoBuyConfluence = algoBuyBySym.has(symUpper);
 					return {
 						symbol: sym,
 						price: quote.price,
 						isin: pick.isin ?? quote.isin,
 						stopLoss: effectiveStop,
 						targetPrice: Number.isFinite(tgt) && tgt > quote.price ? tgt : undefined,
-						rationale: `POTD Live Equity Pick (conf ${pick.confidenceScore ?? 70}%${roicVal > 0 ? `, ROIC ${roicVal.toFixed(1)}%` : ""}): ${(pick.rationale || "").slice(0, 130)}`,
+						rationale: `POTD Live Equity Pick (conf ${pick.confidenceScore ?? 70}%${roicPct > 0 ? `, ROIC ${roicPct.toFixed(1)}%` : ""}${hasAlgoBuyConfluence ? ", NSE Algo BUY confluence" : ""}): ${(pick.rationale || "").slice(0, 120)}`,
 						factors: [
 							"native_daily_picks",
 							"category_listed_stocks",
 							`confidence_${pick.confidenceScore ?? 70}`,
-							...(roicVal >= 18 ? ["high_roic_lift_verified"] : []),
+							...(roicPct >= 18 ? ["high_roic_lift_verified"] : []),
+							...(hasAlgoBuyConfluence ? ["native_algo_buy_confluence"] : []),
 							"live_exchange_ltp",
 						],
 					};
@@ -3799,19 +3900,61 @@ class PropAlgoPaperEngine {
 						const extra = await this.fetchLivePrices(missingPrices);
 						for (const [k, v] of extra.entries()) priceMap.set(k, v);
 					}
-					for (const st of factorRes.stocks) {
+					const bharatBuyBySym = new Map<string, number>();
+					const bharatSellBySym = new Set<string>();
+					try {
+						if (factorSyms.length > 0) {
+							const twelveHoursAgo = new Date(Date.now() - 12 * 3600 * 1000);
+							const sigRows = await readDb
+								.select({
+									symbol: algoSignals.symbol,
+									signal: algoSignals.signal,
+									confidenceScore: algoSignals.confidenceScore,
+								})
+								.from(algoSignals)
+								.where(
+									and(
+										isNull(algoSignals.userId),
+										eq(algoSignals.status, "pending"),
+										gte(algoSignals.createdAt, twelveHoursAgo),
+										inArray(algoSignals.symbol, factorSyms),
+									),
+								);
+							for (const sr of sigRows) {
+								const symU = sr.symbol.toUpperCase();
+								const conf = Number(sr.confidenceScore ?? 0);
+								if (sr.signal === "sell" && conf >= 60) {
+									bharatSellBySym.add(symU);
+								} else if (sr.signal === "buy" && conf >= 60) {
+									bharatBuyBySym.set(symU, Math.max(bharatBuyBySym.get(symU) ?? 0, conf));
+								}
+							}
+						}
+					} catch {
+						/* non-fatal algo confluence lookup */
+					}
+					const rankedFactorStocks = [...factorRes.stocks].sort((a, b) => {
+						const boostA = a.symbol && bharatBuyBySym.has(a.symbol.toUpperCase()) ? 10 : 0;
+						const boostB = b.symbol && bharatBuyBySym.has(b.symbol.toUpperCase()) ? 10 : 0;
+						return (Number(b.compositeScore ?? 0) + boostB) - (Number(a.compositeScore ?? 0) + boostA);
+					});
+					for (const st of rankedFactorStocks) {
 						if (!st.symbol || heldSymbols.has(st.symbol)) continue;
+						const symUpper = st.symbol.toUpperCase();
+						if (bharatSellBySym.has(symUpper)) continue;
 						const quote = priceMap.get(st.symbol);
 						if (!quote || quote.dayChangePct < -1.5) continue;
+						const hasAlgoBuy = bharatBuyBySym.has(symUpper);
 						return {
 							symbol: st.symbol,
 							price: quote.price,
 							isin: quote.isin,
-							rationale: `Bharat Factor Basket (F-Score ${st.piotroskiScore ?? 7}/9, ROE ${(st.roe ?? 15).toFixed(1)}%, Score ${st.compositeScore ?? 75})`,
+							rationale: `Bharat Factor Basket (F-Score ${st.piotroskiScore ?? 7}/9, ROE ${(st.roe ?? 15).toFixed(1)}%, Score ${st.compositeScore ?? 75}${hasAlgoBuy ? ", NSE Algo BUY confluence" : ""})`,
 							factors: [
 								"native_factor_screener",
 								`piotroski_${st.piotroskiScore ?? 7}`,
 								"high_roe_quality_factor",
+								...(hasAlgoBuy ? ["native_algo_buy_confluence"] : []),
 								"live_exchange_ltp",
 							],
 						};
@@ -4125,7 +4268,7 @@ class PropAlgoPaperEngine {
 				optionGroupsByUnderlying.set(undKey, grp);
 			}
 
-			for (const [, underlyingOptionPositions] of optionGroupsByUnderlying.entries()) {
+			for (const [undKey, underlyingOptionPositions] of optionGroupsByUnderlying.entries()) {
 				const markedLegs: Array<{
 					pos: (typeof optionPositions)[number];
 					markPrice: number;
@@ -4180,7 +4323,7 @@ class PropAlgoPaperEngine {
 							})),
 						);
 						const basketAcc = {
-							basketId: `SPREAD_EXIT_${seed.engineId}_${cycleStamp}`,
+							basketId: `SPREAD_EXIT_${seed.engineId}_${undKey}_${cycleStamp}`,
 							legsClosed: 0,
 							netPnl: 0,
 						};
@@ -4245,7 +4388,7 @@ class PropAlgoPaperEngine {
 								const bySym = new Map(markedLegs.map((m) => [m.pos.symbol, m]));
 								let closedBoth = true;
 								const rollBasketAcc = {
-									basketId: `ROLL_CLOSE_${seed.engineId}_${cycleStamp}`,
+									basketId: `ROLL_CLOSE_${seed.engineId}_${undKey}_${cycleStamp}`,
 									legsClosed: 0,
 									netPnl: 0,
 								};
@@ -4498,6 +4641,14 @@ class PropAlgoPaperEngine {
 					status: "blocked",
 				});
 			} else if (seed.engineId === "long-short-derivatives") {
+				if (isExpiryDayNewOptionEntryBlocked()) {
+					rmsBlocked++;
+					logger.info("[PropAlgoPaperEngine] Blocked new option spread entry during Thursday >= 14:30 IST expiry-day freeze", {
+						event: "PROP_PAPER_EXPIRY_DAY_LATE_ENTRY_BLOCKED",
+						engineId: seed.engineId,
+						status: "blocked",
+					});
+				} else {
 				// Strictly locked to multi-leg hedged NSE F&O option spreads — supports up to 2 concurrent uncorrelated underlyings (NIFTY + BANKNIFTY)
 				const activeOptionUnderlyings = new Set<string>();
 				for (const p of refreshedPositions) {
@@ -4859,6 +5010,7 @@ class PropAlgoPaperEngine {
 							}
 						}
 					}
+				}
 				}
 				}
 			} else if (heldSymbols.size < 3) {

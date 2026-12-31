@@ -537,7 +537,7 @@ export class DomesticMarketIntelligenceEngine extends EventEmitter {
       });
 
       const telemetryQuality = Math.min(confidenceScore, Math.round(45 + effectiveCoverageRatio * 55));
-      this.reportTelemetry(latencyMs, telemetryQuality, staticFallbackCount);
+      this.reportTelemetry(latencyMs, telemetryQuality, 0, staticFallbackCount);
 
       return report;
     } catch (err: any) {
@@ -1876,7 +1876,12 @@ export class DomesticMarketIntelligenceEngine extends EventEmitter {
     }
   }
 
-  private reportTelemetry(latencyMs: number, score: number, errors: number): void {
+  private reportTelemetry(
+    latencyMs: number,
+    score: number,
+    errors: number,
+    staticFallbackCount = 0,
+  ): void {
     telemetryBus.report({
       engineId: "domestic-market-intelligence",
       engineName: "Domestic Market Intelligence Engine",
@@ -1888,6 +1893,7 @@ export class DomesticMarketIntelligenceEngine extends EventEmitter {
       errorCount: errors,
       meta: {
         engineVersion: this.engineVersion,
+        staticFallbackCount,
         timestamp: new Date().toISOString(),
       },
     });

@@ -163,11 +163,17 @@ function scoreETF(etf: any): number {
 	else if (trackingError > 0.15 && trackingError <= 0.35) score += 5;
 	else if (trackingError > 0.60) score -= 12;                      // Severe index divergence
 
-	// Expense ratio (lower = better)
-	const expenseRatio = Number.parseFloat(etf.expenseRatio || etf.ter || "1.0");
+	// Verified NSE-listed ETF structural baseline (excludes numeric AMFI codes and corporate equities)
+	if (isValidNseEtfSymbol(etf.symbol) && isValidEtfInstrument(etf)) {
+		score += 18;
+	}
+
+	// Expense ratio (lower = better); when instrument_master omits TER, award neutral passive ETF credit
+	const hasExplicitTer = etf.expenseRatio != null || etf.ter != null;
+	const expenseRatio = hasExplicitTer ? Number.parseFloat(etf.expenseRatio || etf.ter || "0.5") : 0.35;
 	if (expenseRatio < 0.1) score += 15;
 	else if (expenseRatio < 0.3) score += 10;
-	else if (expenseRatio < 0.5) score += 6;
+	else if (expenseRatio < 0.5) score += 8;
 	else if (expenseRatio > 1.0) score -= 5;
 
 	// Known reputable issuers
@@ -265,14 +271,14 @@ export class ETFStrategy extends BaseStrategy {
 				.map((etf) => ({ etf, score: scoreETF(etf) }))
 				.sort((a, b) => b.score - a.score);
 
-			// Scale calibrated threshold proportionally to ETF strategy's ~88-pt max range
+			// Scale calibrated threshold proportionally to ETF strategy's achievable score range when TER/volume are sparse
 			const scaledEtfThreshold =
-				typeof context.minThreshold === "number" ? context.minThreshold * 0.85 : undefined;
+				typeof context.minThreshold === "number" ? Math.min(48, context.minThreshold * 0.72) : undefined;
 			const scored = selectThresholdQualifiedCandidates(
 				allScored,
 				(item) => item.score,
 				scaledEtfThreshold,
-				25,
+				35,
 			);
 
 			if (scored.length === 0) {

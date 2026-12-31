@@ -571,6 +571,41 @@ export function evaluateSignalPathOutcome(
 }
 
 /**
+ * Purpose: Guards outcome evaluation and factor weight calibration against grading immature swing signals as misses.
+ * Inputs:  outcome (barrier status), createdAt (signal creation timestamp), postEntryBarCount,
+ *          optional nowMs and minMaturationHours (default 48h).
+ * Outputs: true when the signal hit a barrier (target/stop) or matured long enough for directional MTM grading.
+ * Edge cases: Invalid or missing createdAt falls back to postEntryBarCount >= 3.
+ */
+export function isSignalMatureForOutcomeGrading(params: {
+	outcome: "target_hit" | "stoploss_hit" | "open_or_expired";
+	createdAt?: Date | string | null;
+	postEntryBarCount: number;
+	nowMs?: number;
+	minMaturationHours?: number;
+}): boolean {
+	if (params.outcome === "target_hit" || params.outcome === "stoploss_hit") {
+		return true;
+	}
+	if (params.postEntryBarCount >= 3) {
+		return true;
+	}
+	const minHours = params.minMaturationHours ?? 48;
+	if (!params.createdAt) {
+		return false;
+	}
+	const createdMs =
+		params.createdAt instanceof Date
+			? params.createdAt.getTime()
+			: new Date(params.createdAt).getTime();
+	if (!Number.isFinite(createdMs)) {
+		return false;
+	}
+	const ageHours = ((params.nowMs ?? Date.now()) - createdMs) / (1000 * 60 * 60);
+	return ageHours >= minHours;
+}
+
+/**
  * Purpose: Deterministically calibrate SMA/RSI/Momentum factor weights from evaluated signal outcomes.
  * Inputs: evaluatedSignals (array of { hit, signal?, factors? }), currentWeights (defaults to 0.40/0.30/0.30).
  * Outputs: Bounded normalized AlgoFactorWeights (each in [0.15, 0.55], sum === 1.0).
@@ -1726,10 +1761,14 @@ class AlgoSignalEngine {
 							: Number(fObj?.smaScore ?? 0) + Number(fObj?.momentumScore ?? 0) >= 0
 								? "buy"
 								: "sell";
+				const createdMs = r.createdAt ? new Date(r.createdAt).getTime() : NaN;
+				const ageHours = Number.isFinite(createdMs) ? (Date.now() - createdMs) / (1000 * 60 * 60) : 0;
 				const createdDateStr = r.createdAt
 					? new Date(r.createdAt).toISOString().slice(0, 10)
 					: cutoffDateStr;
-				const symBars = (barsBySym.get(sym) ?? []).filter((b) => b.date >= createdDateStr);
+				const symBars = (barsBySym.get(sym) ?? []).filter((b) =>
+					ageHours >= 24 ? b.date >= createdDateStr : b.date > createdDateStr,
+				);
 				const fallbackPrice = priceBySym.get(sym);
 
 				if (symBars.length === 0 && !fallbackPrice) continue;
@@ -1744,6 +1783,16 @@ class AlgoSignalEngine {
 					symBars,
 					fallbackPrice,
 				);
+
+				if (
+					!isSignalMatureForOutcomeGrading({
+						outcome: pathRes.outcome,
+						createdAt: r.createdAt,
+						postEntryBarCount: symBars.length,
+					})
+				) {
+					continue;
+				}
 
 				evaluatedCount++;
 				totalReturnPct += pathRes.returnPct;

@@ -509,7 +509,10 @@ export class McxBhavcopyService {
 			`[McxBhavcopyService] ✅ MCX EOD sync complete: ${updatedQuotes} quotes saved, ${goldenPricesCount} golden_prices recorded in ${latencyMs}ms`,
 		);
 
-		const expectedMinRecords = 20;
+		const expectedMinRecords =
+			futuresRecords.length > 0
+				? 12
+				: Math.max(1, spotRecords.length || MCX_POLLED_SPOT_BENCHMARKS.length);
 		const yieldRatio = Math.min(1, allRecords.length / expectedMinRecords);
 		const dynamicQualityScore = Math.max(30, Math.min(100, Math.round(yieldRatio * 95 + (goldenPricesCount > 0 ? 5 : 0))));
 

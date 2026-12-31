@@ -24,9 +24,9 @@
  * @version 1.0.0
  */
 
-import { db } from "../db";
+import { db, readDb } from "../db";
 import { adminSettings } from "@shared/schema";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { logger } from "../logger";
 import { telemetryBus, type EngineHealthStatus } from "./engine-telemetry-bus";
 import { pickOutcomeAnalyzer, type SignalEfficacyReport } from "./pick-outcome-analyzer";
@@ -142,7 +142,12 @@ export interface ChampionChallengerCheckpoint {
  */
 export function evaluateChampionChallengerCheckpoint(
   checkpoint: ChampionChallengerCheckpoint,
-  current: { totalClosedPicks: number; hitRatePct: number; alphaLiftPct: number },
+  current: {
+    totalClosedPicks: number;
+    hitRatePct: number;
+    alphaLiftPct: number;
+    closedSinceCheckpointCount?: number;
+  },
   minNewClosedPicks = 10,
 ): {
   decision: "hold_monitoring" | "promote_challenger" | "rollback_to_champion";
@@ -151,7 +156,11 @@ export function evaluateChampionChallengerCheckpoint(
   hitRateDeltaPct: number;
   alphaLiftDeltaPct: number;
 } {
-  const deltaClosed = Math.max(0, current.totalClosedPicks - checkpoint.baselineClosedCount);
+  const deltaClosed =
+    typeof current.closedSinceCheckpointCount === "number" &&
+    Number.isFinite(current.closedSinceCheckpointCount)
+      ? Math.max(0, Math.floor(current.closedSinceCheckpointCount))
+      : Math.max(0, current.totalClosedPicks - checkpoint.baselineClosedCount);
   const hitRateDeltaPct = Math.round((current.hitRatePct - checkpoint.baselineHitRatePct) * 100) / 100;
   const alphaLiftDeltaPct = Math.round((current.alphaLiftPct - checkpoint.baselineAlphaLiftPct) * 100) / 100;
 
@@ -1379,10 +1388,32 @@ class EngineLearningOrchestrator {
         if (activeIdx >= 0) {
           const idx = this.championChallengerHistory.length - 1 - activeIdx;
           const active = this.championChallengerHistory[idx];
+          let closedSinceCheckpointCount: number | undefined;
+          try {
+            const checkpointDate = new Date(active.createdAt);
+            if (Number.isFinite(checkpointDate.getTime())) {
+              const ccRes = await readDb.execute(sql`
+                SELECT COUNT(*)::int AS cnt
+                FROM daily_picks
+                WHERE status IN ('target_hit', 'stoploss_hit', 'expired')
+                  AND COALESCE(status_updated_at, updated_at) > ${checkpointDate}
+              `);
+              const rawCnt = Number((ccRes.rows?.[0] as { cnt?: number | string } | undefined)?.cnt);
+              if (Number.isFinite(rawCnt) && rawCnt >= 0) {
+                closedSinceCheckpointCount = rawCnt;
+              }
+            }
+          } catch (ccErr: unknown) {
+            logger.warn("[EngineLearningOrchestrator] Failed to count picks closed since checkpoint; falling back to window delta", {
+              event: "CC_CLOSED_COUNT_FALLBACK",
+              error: ccErr instanceof Error ? ccErr.message : String(ccErr),
+            });
+          }
           const evalRes = evaluateChampionChallengerCheckpoint(active, {
             totalClosedPicks: efficacyReport.totalClosedPicks,
             hitRatePct: efficacyReport.overallHitRate,
             alphaLiftPct: efficacyReport.alphaLiftPct,
+            closedSinceCheckpointCount,
           });
           if (evalRes.decision === "rollback_to_champion") {
             await scorerCalibrationService.restoreThreshold(active.championThreshold, evalRes.reason, "SYSTEM_CC_GUARD");

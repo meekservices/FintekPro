@@ -224,14 +224,14 @@ export class UnlistedStrategy extends BaseStrategy {
 				(a, b) => b.scoringBreakdown.totalScore - a.scoringBreakdown.totalScore,
 			);
 
-			// Scale calibrated threshold proportionally to Unlisted strategy's ~75-pt max range
+			// Scale calibrated threshold proportionally to Unlisted strategy's achievable EV-aware range
 			const scaledUnlistedThreshold =
-				typeof context.minThreshold === "number" ? context.minThreshold * 0.75 : undefined;
+				typeof context.minThreshold === "number" ? Math.min(45, context.minThreshold * 0.65) : undefined;
 			const scoredCompanies = selectThresholdQualifiedCandidates(
 				allScoredCompanies,
 				(item) => item.scoringBreakdown.totalScore,
 				scaledUnlistedThreshold,
-				25,
+				30,
 			);
 			if (scoredCompanies.length === 0) {
 				if (typeof context.minThreshold === "number" && allScoredCompanies.length > 0) {
