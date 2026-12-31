@@ -1,8 +1,10 @@
 import crypto from "crypto";
 import { describe, expect, it } from "vitest";
 import {
+	canonicalMarketQuoteKey,
 	classifyHoldingBucket,
 	deduplicateBridgedHoldings,
+	lookupStatic31Jan2018Fmv,
 	maskAccountReference,
 	type BridgedClientHolding,
 } from "../services/taxlegal-consent-bridge-service";
@@ -116,5 +118,19 @@ describe("TaxLegal Holdings Bridge helpers", () => {
 		expect(verifyTaxLegalBridgeSignature(ts, sig, body, secret)).toBe(true);
 		expect(verifyTaxLegalBridgeSignature(ts, sig, `${body} `, secret)).toBe(false);
 		expect(verifyTaxLegalBridgeSignature(ts, "deadbeef", body, secret)).toBe(false);
+	});
+
+	it("resolves statutory 31-Jan-2018 FMV references and canonical market quote keys", () => {
+		expect(canonicalMarketQuoteKey({ isin: "ine002a01018", symbol: "RELIANCE" })).toBe("INE002A01018");
+		expect(canonicalMarketQuoteKey({ symbol: "aapl" })).toBe("AAPL");
+
+		const rel = lookupStatic31Jan2018Fmv("INE002A01018", "RELIANCE");
+		expect(rel?.fmvDate).toBe("2018-01-31");
+		expect(rel?.fmv31Jan2018Inr).toBeGreaterThan(900);
+
+		const tcs = lookupStatic31Jan2018Fmv(null, "TCS.NS");
+		expect(tcs?.fmv31Jan2018Inr).toBe(3150);
+
+		expect(lookupStatic31Jan2018Fmv("INE999Z99999", "UNKNOWN")).toBeNull();
 	});
 });

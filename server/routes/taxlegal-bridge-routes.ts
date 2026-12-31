@@ -14,6 +14,7 @@ import {
 	resolveConsentedClientCapitalGains,
 	resolveConsentedClientHoldings,
 	resolveConsentedClientPriorItrs,
+	resolveMarketQuotesAndGrandfatheringForBridge,
 	verifyPractitionerForBridge,
 } from "../services/taxlegal-consent-bridge-service";
 
@@ -443,6 +444,88 @@ router.post("/fetch-client-holdings", async (req: Request, res: Response) => {
 				err instanceof Error
 					? err.message
 					: "Unable to load consented client holdings.",
+			retryable: true,
+		});
+	}
+});
+
+const marketQuotesSchema = z.object({
+	practitionerId: z.string().trim().min(1),
+	instruments: z
+		.array(
+			z.object({
+				isin: z.string().trim().max(20).optional(),
+				symbol: z.string().trim().max(30).optional(),
+				market: z.enum(["IN", "US"]).optional(),
+				needFmv31Jan2018: z.boolean().optional(),
+			}),
+		)
+		.min(1)
+		.max(60),
+});
+
+/**
+ * POST /api/taxlegal-bridge/market-quotes
+ * HMAC-authenticated endpoint serving live NSE/BSE/US LTP quotes and statutory
+ * 31-Jan-2018 Section 55(2)(ac) grandfathering FMVs. Contains zero client PII.
+ */
+router.post("/market-quotes", async (req: Request, res: Response) => {
+	const secret = getBridgeSecret();
+	if (!secret) {
+		res.status(503).json({
+			error_code: "BRIDGE_UNCONFIGURED",
+			message: "TaxLegal bridge signing secret is not configured.",
+			retryable: true,
+		});
+		return;
+	}
+	const rawBody = getRequestRawBody(req);
+	if (
+		!verifyTaxLegalBridgeSignature(
+			req.get("x-taxlegal-timestamp"),
+			req.get("x-taxlegal-signature"),
+			rawBody,
+			secret,
+		)
+	) {
+		res.status(401).json({
+			error_code: "INVALID_BRIDGE_SIGNATURE",
+			message: "Bridge signature verification failed.",
+			retryable: false,
+		});
+		return;
+	}
+
+	const parsed = marketQuotesSchema.safeParse(req.body);
+	if (!parsed.success) {
+		res.status(400).json({
+			error_code: "INVALID_REQUEST",
+			message: "practitionerId and 1-60 instruments are required.",
+			retryable: false,
+		});
+		return;
+	}
+
+	try {
+		const data = await resolveMarketQuotesAndGrandfatheringForBridge({
+			instruments: parsed.data.instruments,
+			practitionerId: parsed.data.practitionerId,
+		});
+		res.json({
+			success: true,
+			data,
+			meta: {
+				timestamp: new Date().toISOString(),
+				version: data.engine_version,
+			},
+		});
+	} catch (err) {
+		res.status(500).json({
+			error_code: "MARKET_QUOTES_BRIDGE_FAILED",
+			message:
+				err instanceof Error
+					? err.message
+					: "Unable to resolve market quotes.",
 			retryable: true,
 		});
 	}
