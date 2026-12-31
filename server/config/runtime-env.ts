@@ -246,9 +246,9 @@ function collectIssues(isProduction: boolean): EnvIssue[] {
 
 	// ── §9. COMMUNICATION ────────────────────────────────────────────────────
 
-	if (!hasAll("EMAIL_HOST", "EMAIL_USER", "EMAIL_PASS")) {
-		warn("Comms", "Email / SMTP",
-			"Email SMTP credentials not set. Transactional emails (OTP, KYC notices, reports) will FAIL.");
+	if (!hasAny("GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON", "GOOGLE_WORKSPACE_SMTP_RELAY_HOST")) {
+		warn("Comms", "Email (Google Workspace Gmail DWD)",
+			"Google Workspace Gmail DWD credentials (GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON) not set. Transactional emails (OTP, KYC notices, reports) will FAIL.");
 	}
 
 	if (!hasAll("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN")) {
@@ -374,8 +374,8 @@ function buildServiceDashboard(isProduction: boolean): ServiceStatus[] {
 			status: hasAll("ALPACA_API_KEY", "ALPACA_SECRET_KEY") ? "✅ OK" : "⚠️ DEGRADED",
 		},
 		{
-			name: "Email (SMTP)",
-			status: hasAll("EMAIL_HOST", "EMAIL_USER", "EMAIL_PASS") ? "✅ OK" : "❌ MISSING",
+			name: "Email (Google Workspace Gmail DWD)",
+			status: hasAny("GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON", "GOOGLE_WORKSPACE_SMTP_RELAY_HOST") ? "✅ OK" : "❌ MISSING",
 		},
 		{
 			name: "Twilio",

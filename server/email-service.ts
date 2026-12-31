@@ -18,20 +18,29 @@ class EmailService {
 	private transporter: Transporter | null = null;
 	private fromEmail: string =
 		process.env.GOOGLE_WORKSPACE_SENDER_EMAIL ||
-		process.env.EMAIL_FROM ||
+		process.env.GOOGLE_WORKSPACE_ADMIN_EMAIL ||
 		"support@fintekpro.com";
 
 	constructor() {
 		this.initializeTransporter();
 	}
 
+	/**
+	 * Purpose: Report whether Google Workspace Gmail API (DWD) or SMTP Relay is configured for live email delivery.
+	 * Inputs: None.
+	 * Outputs: Boolean readiness flag.
+	 * Edge cases: Returns true if either DWD service account or SMTP relay transporter is ready.
+	 */
+	public isConfigured(): boolean {
+		return googleWorkspaceAuth.isDwdConfigured() || this.transporter !== null;
+	}
+
 	private initializeTransporter() {
-		// Support Google Workspace SMTP Relay (smtp-relay.gmail.com) or custom EMAIL_HOST
-		const host =
-			process.env.GOOGLE_WORKSPACE_SMTP_RELAY_HOST || process.env.EMAIL_HOST;
-		const port = Number.parseInt(process.env.EMAIL_PORT || "587");
-		const user = process.env.EMAIL_USER;
-		const pass = process.env.EMAIL_PASS;
+		// Primary transport is Google Workspace Gmail API (DWD); optional IP-auth SMTP Relay fallback.
+		const host = process.env.GOOGLE_WORKSPACE_SMTP_RELAY_HOST;
+		const port = Number.parseInt(
+			process.env.GOOGLE_WORKSPACE_SMTP_RELAY_PORT || "587",
+		);
 
 		if (googleWorkspaceAuth.isDwdConfigured()) {
 			console.log(
@@ -42,27 +51,24 @@ class EmailService {
 		if (!host) {
 			if (!googleWorkspaceAuth.isDwdConfigured()) {
 				console.warn(
-					"⚠️ Email service not configured. Configure GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON (Gmail API DWD) or EMAIL_HOST.",
+					"⚠️ Email service not configured. Configure GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON (Gmail API DWD) or GOOGLE_WORKSPACE_SMTP_RELAY_HOST.",
 				);
 			}
 			return;
 		}
 
 		try {
-			const isIpAuthRelay =
-				host === "smtp-relay.gmail.com" && (!user || !pass);
 			this.transporter = nodemailer.createTransport({
 				host,
 				port,
 				secure: port === 465,
-				...(isIpAuthRelay ? {} : { auth: { user, pass } }),
 			});
 
 			console.log(
-				`✅ Email SMTP fallback initialized (host=${host}, port=${port}, ipRelay=${isIpAuthRelay})`,
+				`✅ Google Workspace SMTP relay fallback initialized (host=${host}, port=${port})`,
 			);
 		} catch (error) {
-			console.error("❌ Failed to initialize SMTP fallback:", error);
+			console.error("❌ Failed to initialize SMTP relay fallback:", error);
 		}
 	}
 
@@ -98,10 +104,13 @@ class EmailService {
 	 */
 	private async sendViaGmailApi(options: EmailOptions): Promise<boolean> {
 		const startMs = Date.now();
-		const sender = googleWorkspaceAuth.getDefaultSubjectEmail(
+		const defaultSender = googleWorkspaceAuth.getDefaultSubjectEmail(
+			this.fromEmail,
+		);
+		let sender = googleWorkspaceAuth.getDefaultSubjectEmail(
 			options.fromEmail || this.fromEmail,
 		);
-		const raw = this.buildRawMimeMessage(options, sender);
+		let raw = this.buildRawMimeMessage(options, sender);
 
 		for (let attempt = 1; attempt <= 3; attempt++) {
 			try {
@@ -155,6 +164,33 @@ class EmailService {
 				);
 				return false;
 			} catch (err) {
+				const errMsg = err instanceof Error ? err.message : String(err);
+				if (errMsg.includes("invalid_grant")) {
+					if (sender !== defaultSender) {
+						console.warn(
+							JSON.stringify({
+								event: "GMAIL_API_SENDER_FALLBACK",
+								invalid_sender: sender,
+								fallback_sender: defaultSender,
+								latency_ms: Date.now() - startMs,
+								status: "RETRYING",
+							}),
+						);
+						sender = defaultSender;
+						raw = this.buildRawMimeMessage(options, sender);
+						continue;
+					}
+					console.warn(
+						JSON.stringify({
+							event: "GMAIL_API_EMAIL_EXCEPTION",
+							user_id: sender,
+							latency_ms: Date.now() - startMs,
+							status: "ERROR",
+							error: errMsg,
+						}),
+					);
+					return false;
+				}
 				if (attempt < 3) {
 					await new Promise((r) => setTimeout(r, 500 * 2 ** (attempt - 1)));
 					continue;
@@ -165,7 +201,7 @@ class EmailService {
 						user_id: sender,
 						latency_ms: Date.now() - startMs,
 						status: "ERROR",
-						error: err instanceof Error ? err.message : String(err),
+						error: errMsg,
 					}),
 				);
 				return false;

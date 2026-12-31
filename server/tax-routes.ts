@@ -6455,7 +6455,7 @@ router.post("/share/email", async (req: Request, res: Response) => {
 			status: sent ? "sent" : "queued",
 			sentAt: new Date().toISOString(),
 			hasAttachment: !!attachmentData,
-			deliveryMethod: sent ? "smtp" : "email_service_unavailable",
+			deliveryMethod: sent ? "google_workspace_gmail" : "email_service_unavailable",
 		};
 
 		res.json({
@@ -6463,7 +6463,7 @@ router.post("/share/email", async (req: Request, res: Response) => {
 			data: emailRecord,
 			message: sent
 				? `${docLabel} sent to ${recipientEmail}`
-				: `Email queued. SMTP not configured — configure EMAIL_HOST, EMAIL_USER, EMAIL_PASS to enable email delivery.`,
+				: `Email queued. Google Workspace Gmail DWD not configured — configure GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON to enable email delivery.`,
 		});
 	} catch (err: any) {
 		res.status(500).json({ success: false, message: err.message });

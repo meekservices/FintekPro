@@ -2334,15 +2334,8 @@ export function registerMarketingRoutes(app: Express) {
 					const subject =
 						templateSubjects[templateType] || "Greetings from FintekPro";
 
-					// Use nodemailer for email sending
-					const nodemailer = await import("nodemailer");
-					const transporter = nodemailer.default.createTransport({
-						service: "gmail",
-						auth: {
-							user: process.env.EMAIL_USER || process.env.GMAIL_USER,
-							pass: process.env.EMAIL_PASS || process.env.GMAIL_APP_PASSWORD,
-						},
-					});
+					// Route greeting campaign emails through Google Workspace Gmail API (DWD)
+					const { emailService } = await import("./email-service");
 
 					for (const recipient of emailRecipients) {
 						try {
@@ -2354,13 +2347,16 @@ export function registerMarketingRoutes(app: Express) {
               </div>
             `;
 
-							await transporter.sendMail({
-								from: process.env.EMAIL_USER || process.env.GMAIL_USER,
+							const sent = await emailService.sendEmail({
 								to: recipient.email,
 								subject: subject,
 								html: emailBody,
 							});
-							emailSent++;
+							if (sent) {
+								emailSent++;
+							} else {
+								emailFailed++;
+							}
 						} catch (e) {
 							emailFailed++;
 						}

@@ -3,7 +3,7 @@ import { whatsappDispatcher } from "./whatsapp-dispatcher";
 import { db } from "../db";
 import { users } from "@shared/schema";
 import { eq } from "drizzle-orm";
-import nodemailer from "nodemailer";
+import { emailService } from "../email-service";
 import { format } from "date-fns";
 
 interface MeetingNotificationData {
@@ -30,36 +30,8 @@ type NotificationType =
 	| "completed";
 
 class MeetingNotificationService {
-	private emailTransporter: nodemailer.Transporter | null = null;
-	private isEmailConfigured: boolean = false;
-	private fromEmail: string = "meetings@fintekpro.com";
-
-	constructor() {
-		this.initializeEmailService();
-	}
-
-	private initializeEmailService() {
-		const emailHost = process.env.EMAIL_HOST;
-		const emailPort = process.env.EMAIL_PORT || "587";
-		const emailUser = process.env.EMAIL_USER;
-		const emailPass = process.env.EMAIL_PASS;
-
-		if (emailHost && emailUser && emailPass) {
-			this.emailTransporter = nodemailer.createTransport({
-				host: emailHost,
-				port: Number.parseInt(emailPort),
-				secure: Number.parseInt(emailPort) === 465,
-				auth: {
-					user: emailUser,
-					pass: emailPass,
-				},
-			});
-			this.isEmailConfigured = true;
-			console.log("✅ Meeting Notification email service configured");
-		} else {
-			console.log("⚠️ Meeting Notification email not configured");
-		}
-	}
+	private fromEmail: string =
+		process.env.GOOGLE_WORKSPACE_SENDER_EMAIL || "support@fintekpro.com";
 
 	private formatDateTime(
 		date: Date,
@@ -364,21 +336,13 @@ class MeetingNotificationService {
 		subject: string,
 		html: string,
 	): Promise<boolean> {
-		if (!this.emailTransporter) {
-			console.log(
-				`📧 [SIMULATED] Meeting email to: ${to} | Subject: ${subject}`,
-			);
-			return false;
-		}
-
 		try {
-			await this.emailTransporter.sendMail({
-				from: `"FintekPro Meetings" <${this.fromEmail}>`,
+			return await emailService.sendEmail({
 				to,
 				subject,
 				html,
+				fromEmail: this.fromEmail,
 			});
-			return true;
 		} catch (error) {
 			console.error(`[Meeting Notification] Email error:`, error);
 			return false;

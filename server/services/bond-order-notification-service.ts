@@ -2,7 +2,7 @@ import { smsService } from "./sms-service";
 import { db } from "../db";
 import { users } from "@shared/schema";
 import { eq } from "drizzle-orm";
-import nodemailer from "nodemailer";
+import { emailService } from "../email-service";
 
 interface OrderNotificationData {
 	orderId: string;
@@ -18,38 +18,8 @@ interface OrderNotificationData {
 }
 
 class BondOrderNotificationService {
-	private emailTransporter: nodemailer.Transporter | null = null;
-	private isEmailConfigured: boolean = false;
-	private fromEmail: string = "noreply@fintekpro.com";
-
-	constructor() {
-		this.initializeEmailService();
-	}
-
-	private initializeEmailService() {
-		const emailHost = process.env.EMAIL_HOST;
-		const emailPort = process.env.EMAIL_PORT || "587";
-		const emailUser = process.env.EMAIL_USER;
-		const emailPass = process.env.EMAIL_PASS;
-
-		if (emailHost && emailUser && emailPass) {
-			this.emailTransporter = nodemailer.createTransport({
-				host: emailHost,
-				port: Number.parseInt(emailPort),
-				secure: Number.parseInt(emailPort) === 465,
-				auth: {
-					user: emailUser,
-					pass: emailPass,
-				},
-			});
-			this.isEmailConfigured = true;
-			console.log("✅ Bond Order Notification email service configured");
-		} else {
-			console.log(
-				"⚠️ Bond Order Notification email not configured - missing EMAIL_HOST, EMAIL_USER, or EMAIL_PASS",
-			);
-		}
-	}
+	private fromEmail: string =
+		process.env.GOOGLE_WORKSPACE_SENDER_EMAIL || "support@fintekpro.com";
 
 	private getStatusMessage(status: string): {
 		title: string;
@@ -189,13 +159,6 @@ class BondOrderNotificationService {
 		statusDescription: string;
 		settlementDate?: string;
 	}): Promise<boolean> {
-		if (!this.isEmailConfigured || !this.emailTransporter) {
-			console.log(
-				`[Bond Notification] Email (mock): ${data.statusTitle} for order ${data.orderNumber} to ${data.email}`,
-			);
-			return false;
-		}
-
 		try {
 			const settlementInfo = data.settlementDate
 				? `<p style="margin: 16px 0; padding: 12px; background: #f8f9fa; border-radius: 8px;">
@@ -246,14 +209,12 @@ class BondOrderNotificationService {
         </html>
       `;
 
-			await this.emailTransporter.sendMail({
-				from: this.fromEmail,
+			return await emailService.sendEmail({
 				to: data.email,
 				subject: `${data.statusTitle} - Order #${data.orderNumber} | FintekPro`,
 				html,
+				fromEmail: this.fromEmail,
 			});
-
-			return true;
 		} catch (error) {
 			console.error("[Bond Notification] Email send error:", error);
 			return false;

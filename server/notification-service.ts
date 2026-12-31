@@ -18,19 +18,9 @@ export interface SMSConfig {
 }
 
 class NotificationService {
-	private emailConfig: EmailConfig = {};
 	private smsConfig: SMSConfig = {};
 
 	constructor() {
-		// Initialize with environment variables
-		this.emailConfig = {
-			host: process.env.EMAIL_HOST || "smtp.gmail.com",
-			port: Number.parseInt(process.env.EMAIL_PORT || "587"),
-			secure: process.env.EMAIL_SECURE === "true",
-			user: process.env.EMAIL_USER,
-			pass: process.env.EMAIL_PASS,
-		};
-
 		this.smsConfig = {
 			apiKey: process.env.SMS_API_KEY,
 			senderId: process.env.SMS_SENDER_ID || "FINTEK",

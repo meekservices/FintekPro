@@ -217,19 +217,15 @@ export function registerAdminComplianceTestRoutes(app: Express): void {
 					return;
 				}
 
-				// Check if email service is configured
-				const hasEmailConfig = !!(
-					process.env.EMAIL_HOST &&
-					process.env.EMAIL_USER &&
-					process.env.EMAIL_PASS
-				);
+				// Check if Google Workspace Gmail DWD or SMTP relay is configured
+				const hasEmailConfig = emailService.isConfigured();
 
 				if (!hasEmailConfig) {
 					res.json({
 						success: false,
 						configured: false,
 						message:
-							"Email service not configured. Missing EMAIL_HOST, EMAIL_USER, or EMAIL_PASS environment variables.",
+							"Email service not configured. Missing GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON (Google Workspace Gmail API DWD).",
 					});
 					return;
 				}

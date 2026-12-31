@@ -110,7 +110,7 @@ async function checkExternalAPI(
 async function checkEmailService(): Promise<ServiceHealth> {
 	const dwdConfigured = Boolean(process.env.GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON);
 	const relayConfigured = Boolean(process.env.GOOGLE_WORKSPACE_SMTP_RELAY_HOST);
-	const smtpConfigured = Boolean(process.env.SMTP_HOST || process.env.EMAIL_HOST);
+	const smtpConfigured = Boolean(process.env.SMTP_HOST);
 	const configured = dwdConfigured || relayConfigured || smtpConfigured;
 	return {
 		name: "Email Service",

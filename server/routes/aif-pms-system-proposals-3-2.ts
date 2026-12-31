@@ -268,13 +268,18 @@ export function registerAIFPMSSystemPart3Part2Routes(app: Express): void {
 				},
 				{
 					id: "email",
-					name: "Email Service (SMTP)",
+					name: "Email Service (Google Workspace Gmail DWD)",
 					description: "Email notifications & OTP",
 					category: "communication",
-					envVars: ["EMAIL_USER", "EMAIL_PASS", "EMAIL_HOST", "EMAIL_PORT"],
+					envVars: [
+						"GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON",
+						"GOOGLE_WORKSPACE_DOMAIN",
+						"GOOGLE_WORKSPACE_ADMIN_EMAIL",
+					],
 					environmentVar: null,
 					status:
-						process.env.EMAIL_USER && process.env.EMAIL_PASS
+						process.env.GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON ||
+						process.env.GOOGLE_WORKSPACE_SMTP_RELAY_HOST
 							? "configured"
 							: "missing",
 					environment: "production",
@@ -569,16 +574,29 @@ export function registerAIFPMSSystemPart3Part2Routes(app: Express): void {
 						break;
 
 					case "email":
-						if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
-							result = { success: false, message: "Missing email credentials" };
+						if (
+							!process.env.GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON &&
+							!process.env.GOOGLE_WORKSPACE_SMTP_RELAY_HOST
+						) {
+							result = {
+								success: false,
+								message:
+									"Missing Google Workspace Gmail DWD credentials (GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON)",
+							};
 						} else {
 							result = {
 								success: true,
 								message:
-									"Credentials configured (verification requires sending test email)",
+									"Google Workspace email transport configured (verification requires sending test email)",
 								details: {
-									host: process.env.EMAIL_HOST || "smtp.gmail.com",
-									user: process.env.EMAIL_USER?.substring(0, 5) + "***",
+									transport: process.env.GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON
+										? "google_workspace_gmail_dwd"
+										: "google_workspace_smtp_relay",
+									domain: process.env.GOOGLE_WORKSPACE_DOMAIN || "fintekpro.com",
+									sender:
+										process.env.GOOGLE_WORKSPACE_SENDER_EMAIL ||
+										process.env.GOOGLE_WORKSPACE_ADMIN_EMAIL ||
+										"support@fintekpro.com",
 								},
 								latency: Date.now() - startTime,
 							};

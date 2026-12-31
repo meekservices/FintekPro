@@ -120,12 +120,12 @@ export const SECRET_MAP: Record<string, string> = {
   FAST2SMS_DLT_ENTITY_ID:           "FAST2SMS_DLT_ENTITY_ID",
   FAST2SMS_DLT_OTP_TEMPLATE_ID:     "FAST2SMS_DLT_OTP_TEMPLATE_ID",
   FAST2SMS_DLT_RESET_OTP_TEMPLATE_ID: "FAST2SMS_DLT_RESET_OTP_TEMPLATE_ID",
-  // ── Communication — Email ────────────────────────────────────────────────────
-  EMAIL_HOST:                       "EMAIL_HOST",
-  EMAIL_PORT:                       "EMAIL_PORT",
-  EMAIL_USER:                       "EMAIL_USER",
-  EMAIL_PASS:                       "EMAIL_PASS",
-  EMAIL_FROM:                       "EMAIL_FROM",
+  // ── Communication — Google Workspace Gmail API (DWD) ─────────────────────────
+  GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON: "GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON",
+  GOOGLE_WORKSPACE_DOMAIN:               "GOOGLE_WORKSPACE_DOMAIN",
+  GOOGLE_WORKSPACE_ADMIN_EMAIL:          "GOOGLE_WORKSPACE_ADMIN_EMAIL",
+  GOOGLE_WORKSPACE_SENDER_EMAIL:         "GOOGLE_WORKSPACE_SENDER_EMAIL",
+  GOOGLE_WORKSPACE_SECONDARY_ADMIN_EMAIL: "GOOGLE_WORKSPACE_SECONDARY_ADMIN_EMAIL",
   // ── Communication — Slack ────────────────────────────────────────────────────
   SLACK_BOT_TOKEN:                  "SLACK_BOT_TOKEN",
   SLACK_SIGNING_SECRET:             "SLACK_SIGNING_SECRET",

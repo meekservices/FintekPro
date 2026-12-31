@@ -1,4 +1,4 @@
-import nodemailer from "nodemailer";
+import { emailService } from "../email-service";
 import { db } from "../db";
 import {
 	users,
@@ -26,38 +26,8 @@ interface RebalanceNotificationContext {
 }
 
 class UsOrderNotificationService {
-	private emailTransporter: nodemailer.Transporter | null = null;
-	private isEmailConfigured: boolean = false;
-	private fromEmail: string = "noreply@fintekpro.com";
-
-	constructor() {
-		this.initializeEmailService();
-	}
-
-	private initializeEmailService() {
-		const emailHost = process.env.EMAIL_HOST;
-		const emailPort = process.env.EMAIL_PORT || "587";
-		const emailUser = process.env.EMAIL_USER;
-		const emailPass = process.env.EMAIL_PASS;
-
-		if (emailHost && emailUser && emailPass) {
-			this.emailTransporter = nodemailer.createTransport({
-				host: emailHost,
-				port: Number.parseInt(emailPort),
-				secure: Number.parseInt(emailPort) === 465,
-				auth: {
-					user: emailUser,
-					pass: emailPass,
-				},
-			});
-			this.isEmailConfigured = true;
-			console.log("✅ US Order Notification email service configured");
-		} else {
-			console.log(
-				"⚠️ US Order Notification email not configured - missing EMAIL_HOST, EMAIL_USER, or EMAIL_PASS",
-			);
-		}
-	}
+	private fromEmail: string =
+		process.env.GOOGLE_WORKSPACE_SENDER_EMAIL || "support@fintekpro.com";
 
 	private async getUserPreferences(userId: string) {
 		try {
@@ -131,20 +101,19 @@ class UsOrderNotificationService {
 		subject: string,
 		html: string,
 	): Promise<boolean> {
-		if (!this.isEmailConfigured || !this.emailTransporter) {
-			console.log(`📧 US Trading Email (mock): ${subject} to ${to}`);
-			return false;
-		}
-
 		try {
-			await this.emailTransporter.sendMail({
-				from: this.fromEmail,
+			const sent = await emailService.sendEmail({
 				to,
 				subject,
 				html,
+				fromEmail: this.fromEmail,
 			});
-			console.log(`📧 Sent US Trading email: ${subject} to ${to}`);
-			return true;
+			if (sent) {
+				console.log(`📧 Sent US Trading email: ${subject} to ${to}`);
+			} else {
+				console.log(`📧 US Trading Email (not sent / simulated): ${subject} to ${to}`);
+			}
+			return sent;
 		} catch (error) {
 			console.error("Failed to send US Trading email:", error);
 			return false;
