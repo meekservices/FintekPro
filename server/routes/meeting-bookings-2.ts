@@ -1,7 +1,14 @@
 /* eslint-disable no-console */
 import { Router } from "express";
 import { db } from "../db";
-import { meetingBookings, users, agentLeads, prospectClients, leadActivities } from "@shared/schema";
+import {
+	meetingBookings,
+	users,
+	agentLeads,
+	prospectClients,
+	prospectLeads,
+	leadActivities,
+} from "@shared/schema";
 import { eq, and, desc, gte, lte, sql } from "drizzle-orm";
 import { videoConferencingService, VideoPlatform } from "../services/video-conferencing-service";
 import { meetingNotificationService } from "../services/meeting-notification-service";
@@ -318,42 +325,106 @@ router.get("/agent-clients", async (req, res) => {
 				attendeeType: "client" as const,
 			}));
 
-		// 2. Leads from Pipeline
+		// 2. Leads from Pipeline (hand-picked/manual/referral agentLeads)
+		const seenEmails = new Set<string>();
+		const seenNames = new Set<string>();
+		const registerContact = (email?: string | null, name?: string | null) => {
+			const eKey = (email || "").trim().toLowerCase();
+			const nKey = (name || "").trim().toLowerCase();
+			if (eKey) seenEmails.add(eKey);
+			if (nKey) seenNames.add(nKey);
+		};
+		const isSeenContact = (email?: string | null, name?: string | null) => {
+			const eKey = (email || "").trim().toLowerCase();
+			const nKey = (name || "").trim().toLowerCase();
+			return (!!eKey && seenEmails.has(eKey)) || (!!nKey && seenNames.has(nKey));
+		};
+		for (const c of clients) {
+			registerContact(c.email, c.fullName);
+		}
+
 		let leads: Array<{ id: string; leadId: string; fullName: string; email: string; attendeeType: "lead"; tier?: string; stage?: string }> = [];
 		try {
 			const leadRows = await db
-				.select()
+				.select({
+					id: agentLeads.id,
+					name: agentLeads.name,
+					email: agentLeads.email,
+					score: agentLeads.score,
+					stage: agentLeads.stage,
+				})
 				.from(agentLeads)
-				.where(eq(agentLeads.agentId, user.id));
+				.where(eq(agentLeads.agentId, user.id))
+				.limit(500);
 
-			leads = leadRows.map((l) => ({
-				id: `lead_${l.id}`,
-				leadId: l.id,
-				fullName: l.name,
-				email: l.email || "",
-				attendeeType: "lead" as const,
-				tier: l.score ? `Score ${l.score}` : undefined,
-				stage: l.stage || undefined,
-			}));
+			for (const l of leadRows) {
+				if (isSeenContact(l.email, l.name)) continue;
+				registerContact(l.email, l.name);
+				leads.push({
+					id: `lead_${l.id}`,
+					leadId: l.id,
+					fullName: l.name,
+					email: l.email || "",
+					attendeeType: "lead" as const,
+					tier: l.score ? `Score ${l.score}` : undefined,
+					stage: l.stage || undefined,
+				});
+			}
 		} catch (err) {
 			console.warn("Could not fetch agent leads for meetings:", err);
 		}
 
-		// 3. Prospects from HNI Prospects
+		// 3. Prospects from HNI Prospects (scoped to this agent) + assigned B2B leads
 		let prospects: Array<{ id: string; prospectId: string; fullName: string; email: string; attendeeType: "prospect"; tier?: string }> = [];
 		try {
-			const prospectRows = await db
-				.select()
-				.from(prospectClients);
+			const [prospectRows, b2bRows] = await Promise.all([
+				db
+					.select({
+						id: prospectClients.id,
+						name: prospectClients.name,
+						email: prospectClients.email,
+						clientType: prospectClients.clientType,
+					})
+					.from(prospectClients)
+					.where(eq(prospectClients.agentId, user.id))
+					.limit(500),
+				db
+					.select({
+						id: prospectLeads.id,
+						companyName: prospectLeads.companyName,
+						primaryEmail: prospectLeads.primaryEmail,
+						leadQuality: prospectLeads.leadQuality,
+					})
+					.from(prospectLeads)
+					.where(eq(prospectLeads.assignedTo, user.id))
+					.limit(500),
+			]);
 
-			prospects = prospectRows.map((p) => ({
-				id: `prospect_${p.id}`,
-				prospectId: p.id,
-				fullName: p.name,
-				email: p.email || "",
-				attendeeType: "prospect" as const,
-				tier: p.clientType ? `${p.clientType.toUpperCase()} HNI` : "👑 HNI",
-			}));
+			for (const p of prospectRows) {
+				if (isSeenContact(p.email, p.name)) continue;
+				registerContact(p.email, p.name);
+				prospects.push({
+					id: `prospect_${p.id}`,
+					prospectId: p.id,
+					fullName: p.name,
+					email: p.email || "",
+					attendeeType: "prospect" as const,
+					tier: p.clientType ? `${p.clientType.toUpperCase()} HNI` : "👑 HNI",
+				});
+			}
+
+			for (const b of b2bRows) {
+				if (isSeenContact(b.primaryEmail, b.companyName)) continue;
+				registerContact(b.primaryEmail, b.companyName);
+				prospects.push({
+					id: `b2b_${b.id}`,
+					prospectId: b.id,
+					fullName: b.companyName,
+					email: b.primaryEmail || "",
+					attendeeType: "prospect" as const,
+					tier: b.leadQuality ? `B2B ${b.leadQuality.toUpperCase()}` : "B2B LEAD",
+				});
+			}
 		} catch (err) {
 			console.warn("Could not fetch prospects for meetings:", err);
 		}

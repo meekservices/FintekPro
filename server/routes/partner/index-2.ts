@@ -618,42 +618,204 @@ export function registerPartnerPortalPart2Routes(app: Express): void {
 		},
 	);
 
-	// Partner clients list
+	// Partner clients list (unified real data: registered clients + agent leads + wizard prospects + B2B leads)
 	app.get(
 		"/api/partner/clients",
 		requirePartnerSession,
 		async (req: any, res) => {
 			try {
-				// Return mock client data for now
-				res.json([
-					{
-						id: "client-1",
-						name: "Rahul Sharma",
-						email: "rahul.sharma@example.com",
-						mobile: "9876543210",
-						aum: 2500000,
-						status: "active",
-						lastActivity: new Date().toISOString(),
-					},
-					{
-						id: "client-2",
-						name: "Priya Patel",
-						email: "priya.patel@example.com",
-						mobile: "9876543211",
-						aum: 1800000,
-						status: "active",
-						lastActivity: new Date().toISOString(),
-					},
-					{
-						id: "client-3",
-						name: "Amit Kumar",
-						email: "amit.kumar@example.com",
-						mobile: "9876543212",
-						aum: 3200000,
-						status: "active",
-						lastActivity: new Date().toISOString(),
-					},
-				]);
+				const partnerId = req.user?.id;
+				if (!partnerId) {
+					return res.json([]);
+				}
+
+				const seenPhones = new Set<string>();
+				const seenEmails = new Set<string>();
+				const seenNames = new Set<string>();
+
+				const normalizePhone = (ph?: string | null) => {
+					if (!ph || ph.startsWith("+XXXX")) return "";
+					const digits = ph.replace(/\D/g, "");
+					return digits.length >= 10 ? digits.slice(-10) : "";
+				};
+				const normalizeEmail = (em?: string | null) =>
+					(em || "").trim().toLowerCase();
+				const normalizeName = (nm?: string | null) =>
+					(nm || "").trim().toLowerCase();
+
+				const result: Array<{
+					id: string;
+					name: string;
+					email: string;
+					mobile: string;
+					aum: number;
+					status: string;
+					source: string;
+					isProspect: boolean;
+					lastActivity: string;
+				}> = [];
+
+				const addIfUnique = (item: (typeof result)[number]) => {
+					const pKey = normalizePhone(item.mobile);
+					const eKey = normalizeEmail(item.email);
+					const nKey = normalizeName(item.name);
+					if (
+						(pKey && seenPhones.has(pKey)) ||
+						(eKey && seenEmails.has(eKey)) ||
+						(nKey && seenNames.has(nKey))
+					) {
+						return;
+					}
+					if (pKey) seenPhones.add(pKey);
+					if (eKey) seenEmails.add(eKey);
+					if (nKey) seenNames.add(nKey);
+					result.push(item);
+				};
+
+				const [registeredRows, manualLeads, prospects, b2bLeads] =
+					await Promise.all([
+						db
+							.select({
+								id: schema.users.id,
+								firstName: schema.users.firstName,
+								lastName: schema.users.lastName,
+								email: schema.users.email,
+								mobile: schema.users.mobile,
+								isActive: schema.users.isActive,
+								updatedAt: schema.users.updatedAt,
+								createdAt: schema.users.createdAt,
+							})
+							.from(schema.clientAgentRelationships)
+							.innerJoin(
+								schema.users,
+								eq(schema.users.id, schema.clientAgentRelationships.clientId),
+							)
+							.where(eq(schema.clientAgentRelationships.agentId, partnerId))
+							.limit(500),
+						db
+							.select({
+								id: schema.agentLeads.id,
+								name: schema.agentLeads.name,
+								email: schema.agentLeads.email,
+								phone: schema.agentLeads.phone,
+								stage: schema.agentLeads.stage,
+								source: schema.agentLeads.source,
+								potentialValue: schema.agentLeads.potentialValue,
+								updatedAt: schema.agentLeads.updatedAt,
+								createdAt: schema.agentLeads.createdAt,
+							})
+							.from(schema.agentLeads)
+							.where(eq(schema.agentLeads.agentId, partnerId))
+							.orderBy(desc(schema.agentLeads.createdAt))
+							.limit(500),
+						db
+							.select({
+								id: schema.prospectClients.id,
+								name: schema.prospectClients.name,
+								email: schema.prospectClients.email,
+								mobile: schema.prospectClients.mobile,
+								state: schema.prospectClients.state,
+								updatedAt: schema.prospectClients.updatedAt,
+								createdAt: schema.prospectClients.createdAt,
+							})
+							.from(schema.prospectClients)
+							.where(eq(schema.prospectClients.agentId, partnerId))
+							.orderBy(desc(schema.prospectClients.createdAt))
+							.limit(500),
+						db
+							.select({
+								id: schema.prospectLeads.id,
+								companyName: schema.prospectLeads.companyName,
+								primaryEmail: schema.prospectLeads.primaryEmail,
+								primaryMobile: schema.prospectLeads.primaryMobile,
+								status: schema.prospectLeads.status,
+								source: schema.prospectLeads.source,
+								investableSurplus: schema.prospectLeads.investableSurplus,
+								updatedAt: schema.prospectLeads.updatedAt,
+								createdAt: schema.prospectLeads.createdAt,
+							})
+							.from(schema.prospectLeads)
+							.where(eq(schema.prospectLeads.assignedTo, partnerId))
+							.orderBy(desc(schema.prospectLeads.createdAt))
+							.limit(500),
+					]);
+
+				for (const u of registeredRows) {
+					addIfUnique({
+						id: u.id,
+						name:
+							`${u.firstName || ""} ${u.lastName || ""}`.trim() ||
+							u.email ||
+							"Client",
+						email: u.email || "",
+						mobile: u.mobile || "",
+						aum: 0,
+						status: u.isActive === false ? "inactive" : "active",
+						source: "registered",
+						isProspect: false,
+						lastActivity: (
+							u.updatedAt ||
+							u.createdAt ||
+							new Date()
+						).toISOString(),
+					});
+				}
+
+				for (const l of manualLeads) {
+					addIfUnique({
+						id: l.id,
+						name: l.name || "Lead",
+						email: l.email || "",
+						mobile: l.phone || "",
+						aum: Number(l.potentialValue) || 0,
+						status: l.stage || "new",
+						source: l.source || "manual",
+						isProspect: true,
+						lastActivity: (
+							l.updatedAt ||
+							l.createdAt ||
+							new Date()
+						).toISOString(),
+					});
+				}
+
+				for (const p of prospects) {
+					addIfUnique({
+						id: p.id,
+						name: p.name || "Prospect",
+						email: p.email || "",
+						mobile: p.mobile || "",
+						aum: 0,
+						status: p.state || "prospect",
+						source: "prospect_wizard",
+						isProspect: true,
+						lastActivity: (
+							p.updatedAt ||
+							p.createdAt ||
+							new Date()
+						).toISOString(),
+					});
+				}
+
+				for (const b of b2bLeads) {
+					addIfUnique({
+						id: b.id,
+						name: b.companyName || "Corporate Lead",
+						email: b.primaryEmail || "",
+						mobile: b.primaryMobile || "",
+						aum: Number(b.investableSurplus) || 0,
+						status: b.status || "new",
+						source: b.source || "credhive_mca",
+						isProspect: true,
+						lastActivity: (
+							b.updatedAt ||
+							b.createdAt ||
+							new Date()
+						).toISOString(),
+					});
+				}
+
+				res.json(result);
 			} catch (error) {
 				console.error("Error fetching partner clients:", error);
 				res.status(500).json({ error: "Failed to fetch clients" });

@@ -997,7 +997,7 @@ export function registerMarketingRoutes(app: Express) {
 						leadQuality,
 						investableSurplus: investableSurplus.toString(),
 						source: "credhive",
-						assignedTo: req.body.assignedTo || null,
+						assignedTo: req.body.assignedTo || (req as any).user?.id || null,
 						// CredHive enrichment fields
 						employeeCount: enrichedData.employeeCount || null,
 						gstStatus: enrichedData.gstStatus || null,
@@ -3122,13 +3122,13 @@ export function registerMarketingRoutes(app: Express) {
 						status: "active",
 						source: "client" as const,
 					})),
-					...assignedLeads.map((p) => ({
-						id: p.id,
-						name: p.companyName || "",
-						email: p.primaryEmail || null,
-						phone: p.primaryMobile || null,
-						status: p.status || "active",
-						source: "client" as const,
+					...standardLeads.map((l) => ({
+						id: l.id,
+						name: l.name || "",
+						email: l.email || null,
+						phone: l.phone || null,
+						status: l.stage || "prospect",
+						source: "prospect" as const,
 					})),
 					...ownProspects.map((p) => ({
 						id: p.id,
@@ -3138,12 +3138,12 @@ export function registerMarketingRoutes(app: Express) {
 						status: p.state || "prospect",
 						source: "prospect" as const,
 					})),
-					...standardLeads.map((l) => ({
-						id: l.id,
-						name: l.name || "",
-						email: l.email || null,
-						phone: l.phone || null,
-						status: l.stage || "prospect",
+					...assignedLeads.map((p) => ({
+						id: p.id,
+						name: p.companyName || "",
+						email: p.primaryEmail || null,
+						phone: p.primaryMobile || null,
+						status: p.status || "active",
 						source: "prospect" as const,
 					})),
 					...proposalRows.map((p) => ({
@@ -3156,27 +3156,42 @@ export function registerMarketingRoutes(app: Express) {
 					})),
 				];
 
-				// Deduplicate by phone/email — prefer registered 'client' source; skip contacts
-				// with both email and phone missing or masked phone numbers (JustDial format)
+				// Deduplicate by normalized phone, email, and name — matching Lead Pipeline.
+				// Unreachable contacts are preserved so the UI's "Hide unreachable" toggle works
+				// and partners can add missing emails inline.
 				const isMaskedPhone = (ph: string | null) =>
 					!ph || ph.startsWith("+XXXX");
-				const seen = new Map<string, (typeof raw)[number]>();
+				const seenPhones = new Set<string>();
+				const seenEmails = new Set<string>();
+				const seenNames = new Set<string>();
+				const deduplicated: typeof raw = [];
+
 				for (const contact of raw) {
-					const isUnreachable = !contact.email && isMaskedPhone(contact.phone);
-					if (isUnreachable) continue;
-
-					const key =
+					const phoneKey =
 						contact.phone && !isMaskedPhone(contact.phone)
-							? `phone:${contact.phone.replace(/\D/g, "").slice(-10)}`
-							: `email:${contact.email?.toLowerCase()}`;
+							? (() => {
+									const digits = contact.phone.replace(/\D/g, "");
+									return digits.length >= 10 ? digits.slice(-10) : "";
+								})()
+							: "";
+					const emailKey = (contact.email || "").trim().toLowerCase();
+					const nameKey = (contact.name || "").trim().toLowerCase();
 
-					const existing = seen.get(key);
-					if (!existing || (existing.source !== "client" && contact.source === "client")) {
-						seen.set(key, contact);
+					if (
+						(phoneKey && seenPhones.has(phoneKey)) ||
+						(emailKey && seenEmails.has(emailKey)) ||
+						(nameKey && seenNames.has(nameKey))
+					) {
+						continue;
 					}
+
+					if (phoneKey) seenPhones.add(phoneKey);
+					if (emailKey) seenEmails.add(emailKey);
+					if (nameKey) seenNames.add(nameKey);
+					deduplicated.push(contact);
 				}
 
-				res.json(Array.from(seen.values()));
+				res.json(deduplicated);
 			} catch (error) {
 				console.error("Error fetching agent clients:", error);
 				return apiResponse.serverError(res, "Failed to fetch clients");
@@ -3541,26 +3556,41 @@ export function registerMarketingRoutes(app: Express) {
 					return apiResponse.badRequest(res, "Invalid email format");
 				}
 
-				if (source === "prospect") {
-					await db
-						.update(prospectClients)
-						.set({ email })
-						.where(
-							and(
-								eq(prospectClients.id, id),
-								eq(prospectClients.agentId, req.user.id),
-							),
-						);
-				} else {
-					await db
-						.update(prospectLeads)
-						.set({ primaryEmail: email })
-						.where(
-							and(
-								eq(prospectLeads.id, id),
-								eq(prospectLeads.assignedTo, req.user.id),
-							),
-						);
+				const [agentLeadUpdated, prospectUpdated, b2bUpdated] =
+					await Promise.all([
+						db
+							.update(agentLeads)
+							.set({ email, updatedAt: new Date() })
+							.where(
+								and(eq(agentLeads.id, id), eq(agentLeads.agentId, req.user.id)),
+							)
+							.returning({ id: agentLeads.id }),
+						db
+							.update(prospectClients)
+							.set({ email, updatedAt: new Date() })
+							.where(
+								and(
+									eq(prospectClients.id, id),
+									eq(prospectClients.agentId, req.user.id),
+								),
+							)
+							.returning({ id: prospectClients.id }),
+						db
+							.update(prospectLeads)
+							.set({ primaryEmail: email, updatedAt: new Date() })
+							.where(
+								and(
+									eq(prospectLeads.id, id),
+									eq(prospectLeads.assignedTo, req.user.id),
+								),
+							)
+							.returning({ id: prospectLeads.id }),
+					]);
+
+				const updatedCount =
+					agentLeadUpdated.length + prospectUpdated.length + b2bUpdated.length;
+				if (updatedCount === 0) {
+					return apiResponse.notFound(res, "Contact not found for this agent");
 				}
 
 				res.json({ success: true, email });

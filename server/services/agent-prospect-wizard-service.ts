@@ -3,6 +3,8 @@ import { db } from "../db";
 import { getAppBaseUrl } from "../utils/app-url";
 import {
 	prospectClients,
+	prospectLeads,
+	agentLeads,
 	prospectProposals,
 	prospectProposalEvents,
 	InsertProspectClient,
@@ -4945,20 +4947,232 @@ class AgentProspectWizardService {
 	}
 
 	async getProspect(prospectId: string) {
+		const rawId = (prospectId || "").replace(/^(prospect_|b2b_)/, "");
+
 		const [prospect] = await db
 			.select()
 			.from(prospectClients)
-			.where(eq(prospectClients.id, prospectId))
+			.where(eq(prospectClients.id, rawId))
 			.limit(1);
-		return prospect;
+		if (prospect) return prospect;
+
+		// Fallback to agentLeads so opening a hand-picked lead in Prospect Wizard does not 404
+		const [manualLead] = await db
+			.select({
+				id: agentLeads.id,
+				agentId: agentLeads.agentId,
+				name: agentLeads.name,
+				email: agentLeads.email,
+				phone: agentLeads.phone,
+				stage: agentLeads.stage,
+				source: agentLeads.source,
+				notes: agentLeads.notes,
+				convertedToUserId: agentLeads.convertedToUserId,
+				createdAt: agentLeads.createdAt,
+				updatedAt: agentLeads.updatedAt,
+			})
+			.from(agentLeads)
+			.where(eq(agentLeads.id, rawId))
+			.limit(1);
+		if (manualLead) {
+			return {
+				id: manualLead.id,
+				agentId: manualLead.agentId,
+				name: manualLead.name,
+				email: manualLead.email,
+				mobile: manualLead.phone,
+				pan: null,
+				clientType: "individual",
+				state: manualLead.stage || "prospect",
+				indicativeRiskProfile: null,
+				investmentGoals: manualLead.notes || null,
+				convertedUserId: manualLead.convertedToUserId ?? null,
+				currentPortfolio: [],
+				source: manualLead.source || "manual",
+				createdAt: manualLead.createdAt,
+				updatedAt: manualLead.updatedAt,
+			};
+		}
+
+		// Fallback to prospectLeads (B2B/corporate leads) so clicking from Prospect Intelligence works
+		const [b2bLead] = await db
+			.select({
+				id: prospectLeads.id,
+				assignedTo: prospectLeads.assignedTo,
+				companyName: prospectLeads.companyName,
+				primaryEmail: prospectLeads.primaryEmail,
+				primaryMobile: prospectLeads.primaryMobile,
+				status: prospectLeads.status,
+				source: prospectLeads.source,
+				notes: prospectLeads.notes,
+				createdAt: prospectLeads.createdAt,
+				updatedAt: prospectLeads.updatedAt,
+			})
+			.from(prospectLeads)
+			.where(eq(prospectLeads.id, rawId))
+			.limit(1);
+		if (b2bLead) {
+			return {
+				id: b2bLead.id,
+				agentId: b2bLead.assignedTo,
+				name: b2bLead.companyName,
+				email: b2bLead.primaryEmail,
+				mobile: b2bLead.primaryMobile,
+				pan: null,
+				clientType: "corporate",
+				state: b2bLead.status || "prospect",
+				indicativeRiskProfile: null,
+				investmentGoals: b2bLead.notes || null,
+				convertedUserId: null,
+				currentPortfolio: [],
+				source: b2bLead.source || "credhive_mca",
+				createdAt: b2bLead.createdAt,
+				updatedAt: b2bLead.updatedAt,
+			};
+		}
+
+		return undefined;
 	}
 
 	async getAgentProspects(agentId: string) {
-		return db
-			.select()
-			.from(prospectClients)
-			.where(eq(prospectClients.agentId, agentId))
-			.orderBy(desc(prospectClients.createdAt));
+		const [wizardProspects, manualLeads, b2bLeads] = await Promise.all([
+			db
+				.select()
+				.from(prospectClients)
+				.where(eq(prospectClients.agentId, agentId))
+				.orderBy(desc(prospectClients.createdAt))
+				.limit(500),
+			db
+				.select({
+					id: agentLeads.id,
+					agentId: agentLeads.agentId,
+					name: agentLeads.name,
+					email: agentLeads.email,
+					phone: agentLeads.phone,
+					stage: agentLeads.stage,
+					source: agentLeads.source,
+					createdAt: agentLeads.createdAt,
+					updatedAt: agentLeads.updatedAt,
+				})
+				.from(agentLeads)
+				.where(eq(agentLeads.agentId, agentId))
+				.orderBy(desc(agentLeads.createdAt))
+				.limit(500),
+			db
+				.select({
+					id: prospectLeads.id,
+					assignedTo: prospectLeads.assignedTo,
+					companyName: prospectLeads.companyName,
+					primaryEmail: prospectLeads.primaryEmail,
+					primaryMobile: prospectLeads.primaryMobile,
+					status: prospectLeads.status,
+					source: prospectLeads.source,
+					createdAt: prospectLeads.createdAt,
+					updatedAt: prospectLeads.updatedAt,
+				})
+				.from(prospectLeads)
+				.where(eq(prospectLeads.assignedTo, agentId))
+				.orderBy(desc(prospectLeads.createdAt))
+				.limit(500),
+		]);
+
+		const seenPhones = new Set<string>();
+		const seenEmails = new Set<string>();
+		const seenNames = new Set<string>();
+
+		const normalizePhone = (ph?: string | null) => {
+			if (!ph || ph.startsWith("+XXXX")) return "";
+			const digits = ph.replace(/\D/g, "");
+			return digits.length >= 10 ? digits.slice(-10) : "";
+		};
+		const normalizeEmail = (em?: string | null) =>
+			(em || "").trim().toLowerCase();
+		const normalizeName = (nm?: string | null) =>
+			(nm || "").trim().toLowerCase();
+
+		const registerKeys = (
+			ph?: string | null,
+			em?: string | null,
+			nm?: string | null,
+		) => {
+			const pKey = normalizePhone(ph);
+			const eKey = normalizeEmail(em);
+			const nKey = normalizeName(nm);
+			if (pKey) seenPhones.add(pKey);
+			if (eKey) seenEmails.add(eKey);
+			if (nKey) seenNames.add(nKey);
+		};
+		const hasSeen = (
+			ph?: string | null,
+			em?: string | null,
+			nm?: string | null,
+		) => {
+			const pKey = normalizePhone(ph);
+			const eKey = normalizeEmail(em);
+			const nKey = normalizeName(nm);
+			return (
+				(!!pKey && seenPhones.has(pKey)) ||
+				(!!eKey && seenEmails.has(eKey)) ||
+				(!!nKey && seenNames.has(nKey))
+			);
+		};
+
+		const unified: any[] = [];
+
+		// 1. Existing wizard prospects first (preserves currentPortfolio/risk data)
+		for (const p of wizardProspects) {
+			if (hasSeen(p.mobile, p.email, p.name)) continue;
+			registerKeys(p.mobile, p.email, p.name);
+			unified.push(p);
+		}
+
+		// 2. Hand-picked / manual / referral agent leads
+		for (const l of manualLeads) {
+			if (hasSeen(l.phone, l.email, l.name)) continue;
+			registerKeys(l.phone, l.email, l.name);
+			unified.push({
+				id: l.id,
+				agentId: l.agentId,
+				name: l.name,
+				email: l.email,
+				mobile: l.phone,
+				pan: null,
+				clientType: "individual",
+				state: l.stage || "prospect",
+				indicativeRiskProfile: null,
+				currentPortfolio: [],
+				source: l.source || "manual",
+				createdAt: l.createdAt,
+				updatedAt: l.updatedAt,
+			});
+		}
+
+		// 3. Assigned B2B / corporate leads
+		for (const b of b2bLeads) {
+			if (hasSeen(b.primaryMobile, b.primaryEmail, b.companyName)) continue;
+			registerKeys(b.primaryMobile, b.primaryEmail, b.companyName);
+			unified.push({
+				id: b.id,
+				agentId: b.assignedTo,
+				name: b.companyName,
+				email: b.primaryEmail,
+				mobile: b.primaryMobile,
+				pan: null,
+				clientType: "corporate",
+				state: b.status || "prospect",
+				indicativeRiskProfile: null,
+				currentPortfolio: [],
+				source: b.source || "credhive_mca",
+				createdAt: b.createdAt,
+				updatedAt: b.updatedAt,
+			});
+		}
+
+		return unified.sort((a, b) => {
+			const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+			const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+			return dateB - dateA;
+		});
 	}
 
 	async updateProspectPortfolio(

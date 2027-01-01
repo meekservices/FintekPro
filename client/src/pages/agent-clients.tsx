@@ -94,6 +94,8 @@ interface Client {
 	createdAt: string;
 	assignedAgentId?: string;
 	isActive: boolean;
+	isProspect?: boolean;
+	source?: string;
 }
 
 interface PortfolioUpload {
@@ -365,6 +367,8 @@ export default function AgentClientsPage() {
 				client.panNumber?.toLowerCase().includes(searchQuery.toLowerCase());
 
 			if (activeTab === "all") return matchesSearch;
+			if (activeTab === "prospects")
+				return matchesSearch && !!client.isProspect;
 			if (activeTab === "pending_kyc")
 				return matchesSearch && client.kycStatus === "pending";
 			if (activeTab === "active")
@@ -583,6 +587,13 @@ export default function AgentClientsPage() {
 									<ScrollableTabsList>
 										<TabsTrigger value="all" data-testid="tab-all-clients">
 											All ({clients?.length || 0})
+										</TabsTrigger>
+										<TabsTrigger
+											value="prospects"
+											data-testid="tab-prospects-leads"
+										>
+											Leads & Prospects (
+											{clients?.filter((c) => c.isProspect).length || 0})
 										</TabsTrigger>
 										<TabsTrigger
 											value="pending_kyc"

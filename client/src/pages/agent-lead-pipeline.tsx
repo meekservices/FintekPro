@@ -186,7 +186,17 @@ export default function AgentLeadPipeline() {
 	const { toast } = useToast();
 	const queryClient = useQueryClient();
 	const [searchQuery, setSearchQuery] = useState("");
-	const [tierFilter, setTierFilter] = useState<"all" | "hni" | "proposals" | "hot">("all");
+	const [tierFilter, setTierFilter] = useState<
+		"all" | "handpicked" | "hni" | "proposals" | "hot"
+	>("all");
+
+	const isHandPickedLead = (lead: Lead) =>
+		![
+			"linkedin_import",
+			"credhive",
+			"credhive_mca",
+			"prospect_wizard",
+		].includes((lead.source || "").toLowerCase());
 	const [showAddLead, setShowAddLead] = useState(false);
 	const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
 	const [convertedOnboardingUrl, setConvertedOnboardingUrl] = useState<string | null>(null);
@@ -674,6 +684,9 @@ export default function AgentLeadPipeline() {
 
 		if (!matchesSearch) return false;
 
+		if (tierFilter === "handpicked") {
+			return isHandPickedLead(lead);
+		}
 		if (tierFilter === "hni") {
 			return lead.tier === "HNI" || lead.tier === "UHNI" || lead.isHni;
 		}
@@ -1168,6 +1181,21 @@ export default function AgentLeadPipeline() {
 							}
 						>
 							All Leads ({displayLeads.length})
+						</Button>
+						<Button
+							variant={tierFilter === "handpicked" ? "default" : "outline"}
+							size="sm"
+							onClick={() => setTierFilter("handpicked")}
+							className={
+								tierFilter === "handpicked"
+									? "bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs h-8"
+									: "border-border text-teal-500 hover:text-teal-400 text-xs h-8"
+							}
+							data-testid="filter-handpicked-leads"
+						>
+							<User className="h-3.5 w-3.5 mr-1" />
+							Hand-Picked / Direct (
+							{displayLeads.filter(isHandPickedLead).length})
 						</Button>
 						<Button
 							variant={tierFilter === "hni" ? "default" : "outline"}

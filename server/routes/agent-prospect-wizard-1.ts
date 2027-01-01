@@ -2,7 +2,13 @@ import { Router, Request, Response } from "express";
 import { storage } from "../storage";
 import multer from "multer";
 import { db } from "../db";
-import { portfolios, portfolioHoldings, prospectLeads } from "@shared/schema";
+import {
+	portfolios,
+	portfolioHoldings,
+	prospectLeads,
+	agentLeads,
+	prospectClients,
+} from "@shared/schema";
 import { eq, inArray, or, desc as descOrd } from "drizzle-orm";
 import {
 	agentProspectWizardService,
@@ -508,65 +514,207 @@ router.get(
 	requireAuth,
 	async (req: Request, res: Response) => {
 		try {
+			const userId = (req as any).user?.id as string | undefined;
 			const limit = Math.min(
-				Number.parseInt(String(req.query.limit || "20")),
-				100,
+				Math.max(1, Number.parseInt(String(req.query.limit || "200")) || 200),
+				500,
 			);
 			const { isNotNull: isNotNullStatic } = await import("drizzle-orm");
 
-			const rows = await db
-				.select({
-					id: prospectLeads.id,
-					cin: prospectLeads.cin,
-					companyName: prospectLeads.companyName,
-					city: prospectLeads.city,
-					state: prospectLeads.state,
-					industrySegment: prospectLeads.industrySegment,
-					compositeScore: prospectLeads.compositeScore,
-					wealthScore: prospectLeads.wealthScore,
-					activityScore: prospectLeads.activityScore,
-					relationshipScore: prospectLeads.relationshipScore,
-					estimatedNetworth: prospectLeads.estimatedNetworth,
-					investableSurplus: prospectLeads.investableSurplus,
-					leadQuality: prospectLeads.leadQuality,
-					leadScore: prospectLeads.leadScore,
-					status: prospectLeads.status,
-					assignedTo: prospectLeads.assignedTo,
-					scoredAt: prospectLeads.scoredAt,
-				})
-				.from(prospectLeads)
-				.where(isNotNullStatic(prospectLeads.compositeScore))
-				.orderBy(descOrd(prospectLeads.compositeScore))
-				.limit(limit);
+			const [b2bRows, manualRows, wizardRows] = await Promise.all([
+				db
+					.select({
+						id: prospectLeads.id,
+						cin: prospectLeads.cin,
+						companyName: prospectLeads.companyName,
+						primaryEmail: prospectLeads.primaryEmail,
+						primaryMobile: prospectLeads.primaryMobile,
+						city: prospectLeads.city,
+						state: prospectLeads.state,
+						industrySegment: prospectLeads.industrySegment,
+						compositeScore: prospectLeads.compositeScore,
+						wealthScore: prospectLeads.wealthScore,
+						activityScore: prospectLeads.activityScore,
+						relationshipScore: prospectLeads.relationshipScore,
+						estimatedNetworth: prospectLeads.estimatedNetworth,
+						investableSurplus: prospectLeads.investableSurplus,
+						leadQuality: prospectLeads.leadQuality,
+						leadScore: prospectLeads.leadScore,
+						status: prospectLeads.status,
+						assignedTo: prospectLeads.assignedTo,
+						scoredAt: prospectLeads.scoredAt,
+					})
+					.from(prospectLeads)
+					.where(isNotNullStatic(prospectLeads.compositeScore))
+					.orderBy(descOrd(prospectLeads.compositeScore))
+					.limit(limit),
+				userId
+					? db
+							.select({
+								id: agentLeads.id,
+								name: agentLeads.name,
+								email: agentLeads.email,
+								phone: agentLeads.phone,
+								stage: agentLeads.stage,
+								source: agentLeads.source,
+								potentialValue: agentLeads.potentialValue,
+								score: agentLeads.score,
+								agentId: agentLeads.agentId,
+								createdAt: agentLeads.createdAt,
+							})
+							.from(agentLeads)
+							.where(eq(agentLeads.agentId, userId))
+							.limit(500)
+					: Promise.resolve([]),
+				userId
+					? db
+							.select({
+								id: prospectClients.id,
+								name: prospectClients.name,
+								email: prospectClients.email,
+								mobile: prospectClients.mobile,
+								state: prospectClients.state,
+								clientType: prospectClients.clientType,
+								agentId: prospectClients.agentId,
+								createdAt: prospectClients.createdAt,
+							})
+							.from(prospectClients)
+							.where(eq(prospectClients.agentId, userId))
+							.limit(500)
+					: Promise.resolve([]),
+			]);
+
+			const seenPhones = new Set<string>();
+			const seenEmails = new Set<string>();
+			const seenNames = new Set<string>();
+
+			const normalizePhone = (ph?: string | null) => {
+				if (!ph || ph.startsWith("+XXXX")) return "";
+				const digits = ph.replace(/\D/g, "");
+				return digits.length >= 10 ? digits.slice(-10) : "";
+			};
+			const normalizeEmail = (em?: string | null) =>
+				(em || "").trim().toLowerCase();
+			const normalizeName = (nm?: string | null) =>
+				(nm || "").trim().toLowerCase();
+
+			const registerKeys = (
+				ph?: string | null,
+				em?: string | null,
+				nm?: string | null,
+			) => {
+				const pKey = normalizePhone(ph);
+				const eKey = normalizeEmail(em);
+				const nKey = normalizeName(nm);
+				if (pKey) seenPhones.add(pKey);
+				if (eKey) seenEmails.add(eKey);
+				if (nKey) seenNames.add(nKey);
+			};
+			const hasSeen = (
+				ph?: string | null,
+				em?: string | null,
+				nm?: string | null,
+			) => {
+				const pKey = normalizePhone(ph);
+				const eKey = normalizeEmail(em);
+				const nKey = normalizeName(nm);
+				return (
+					(!!pKey && seenPhones.has(pKey)) ||
+					(!!eKey && seenEmails.has(eKey)) ||
+					(!!nKey && seenNames.has(nKey))
+				);
+			};
+			const toTier = (cs: number) =>
+				cs >= 80
+					? "platinum"
+					: cs >= 60
+						? "gold"
+						: cs >= 40
+							? "silver"
+							: "bronze";
+
+			const unified: any[] = [];
+
+			for (const r of b2bRows) {
+				if (hasSeen(r.primaryMobile, r.primaryEmail, r.companyName)) continue;
+				registerKeys(r.primaryMobile, r.primaryEmail, r.companyName);
+				const cs = Number.parseFloat(String(r.compositeScore || "0"));
+				unified.push({
+					...r,
+					compositeScore: cs,
+					wealthScore: Number.parseFloat(String(r.wealthScore || "0")),
+					activityScore: Number.parseFloat(String(r.activityScore || "0")),
+					relationshipScore: Number.parseFloat(
+						String(r.relationshipScore || "0"),
+					),
+					estimatedNetworth: Number.parseFloat(
+						String(r.estimatedNetworth || "0"),
+					),
+					investableSurplus: Number.parseFloat(
+						String(r.investableSurplus || "0"),
+					),
+					scoreTier: toTier(cs),
+				});
+			}
+
+			for (const l of manualRows) {
+				if (hasSeen(l.phone, l.email, l.name)) continue;
+				registerKeys(l.phone, l.email, l.name);
+				const cs = Number(l.score ?? 60);
+				const potVal = Number(l.potentialValue) || 0;
+				unified.push({
+					id: l.id,
+					cin: null,
+					companyName: l.name,
+					city: null,
+					state: null,
+					industrySegment: `Direct Lead (${l.source || "manual"})`,
+					compositeScore: cs,
+					wealthScore: potVal >= 5000000 ? 75 : 50,
+					activityScore: 50,
+					relationshipScore: 70,
+					estimatedNetworth: potVal,
+					investableSurplus: potVal,
+					leadQuality: cs >= 80 ? "hot" : cs >= 50 ? "warm" : "cold",
+					leadScore: cs,
+					status: l.stage || "new",
+					assignedTo: l.agentId,
+					scoredAt: l.createdAt,
+					scoreTier: toTier(cs),
+				});
+			}
+
+			for (const p of wizardRows) {
+				if (hasSeen(p.mobile, p.email, p.name)) continue;
+				registerKeys(p.mobile, p.email, p.name);
+				const cs = 55;
+				unified.push({
+					id: p.id,
+					cin: null,
+					companyName: p.name,
+					city: null,
+					state: null,
+					industrySegment: `Prospect (${p.clientType || "individual"})`,
+					compositeScore: cs,
+					wealthScore: 50,
+					activityScore: 50,
+					relationshipScore: 60,
+					estimatedNetworth: 0,
+					investableSurplus: 0,
+					leadQuality: "warm",
+					leadScore: cs,
+					status: p.state || "prospect",
+					assignedTo: p.agentId,
+					scoredAt: p.createdAt,
+					scoreTier: toTier(cs),
+				});
+			}
+
+			unified.sort((a, b) => b.compositeScore - a.compositeScore);
 
 			res.json({
 				success: true,
-				prospects: rows.map((r) => {
-					const cs = Number.parseFloat(String(r.compositeScore || "0"));
-					return {
-						...r,
-						compositeScore: cs,
-						wealthScore: Number.parseFloat(String(r.wealthScore || "0")),
-						activityScore: Number.parseFloat(String(r.activityScore || "0")),
-						relationshipScore: Number.parseFloat(
-							String(r.relationshipScore || "0"),
-						),
-						estimatedNetworth: Number.parseFloat(
-							String(r.estimatedNetworth || "0"),
-						),
-						investableSurplus: Number.parseFloat(
-							String(r.investableSurplus || "0"),
-						),
-						scoreTier:
-							cs >= 80
-								? "platinum"
-								: cs >= 60
-									? "gold"
-									: cs >= 40
-										? "silver"
-										: "bronze",
-					};
-				}),
+				prospects: unified.slice(0, limit),
 			});
 		} catch (error: any) {
    // eslint-disable-next-line no-console

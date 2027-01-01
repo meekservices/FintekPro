@@ -1010,29 +1010,15 @@ export function registerRoleRoutes(app: Express) {
 		}
 	});
 
-	app.get("/api/agent/clients", async (req: any, res: Response) => {
+	app.get("/api/agent/reports", async (req: any, res: Response) => {
 		try {
 			res.json([]);
 		} catch (error: any) {
 			res.status(500).json({
 				success: false,
-				message: "Failed to fetch agent clients",
+				message: "Failed to fetch reports",
 				error: error.message,
 			});
-		}
-	});
-
-	app.get("/api/agent/reports", async (req: any, res: Response) => {
-		try {
-			res.json([]);
-		} catch (error: any) {
-			res
-				.status(500)
-				.json({
-					success: false,
-					message: "Failed to fetch reports",
-					error: error.message,
-				});
 		}
 	});
 
@@ -1040,9 +1026,13 @@ export function registerRoleRoutes(app: Express) {
 	app.get("/api/agent/clients/list", async (req: any, res: Response) => {
 		try {
 			const { db } = await import("./db");
-			const { clientAgentRelationships, users, prospectClients } = await import(
-				"@shared/schema"
-			);
+			const {
+				clientAgentRelationships,
+				users,
+				agentLeads,
+				prospectClients,
+				prospectLeads,
+			} = await import("@shared/schema");
 			const { eq, inArray } = await import("drizzle-orm");
 
 			const agentId = req.user?.id;
@@ -1050,13 +1040,98 @@ export function registerRoleRoutes(app: Express) {
 				return res.json([]);
 			}
 
-			// Get registered clients
-			const relationships = await db
-				.select({ clientId: clientAgentRelationships.clientId })
-				.from(clientAgentRelationships)
-				.where(eq(clientAgentRelationships.agentId, agentId));
+			const seenPhones = new Set<string>();
+			const seenEmails = new Set<string>();
+			const seenNames = new Set<string>();
 
-			let clients: any[] = [];
+			const normalizePhone = (ph?: string | null) => {
+				if (!ph || ph.startsWith("+XXXX")) return "";
+				const digits = ph.replace(/\D/g, "");
+				return digits.length >= 10 ? digits.slice(-10) : "";
+			};
+			const normalizeEmail = (em?: string | null) =>
+				(em || "").trim().toLowerCase();
+			const normalizeName = (nm?: string | null) =>
+				(nm || "").trim().toLowerCase();
+
+			const addIfUnique = (
+				list: any[],
+				item: {
+					id: string;
+					name: string;
+					pan?: string;
+					email?: string;
+					mobile?: string;
+					isProspect?: boolean;
+					source: string;
+				},
+			) => {
+				const pKey = normalizePhone(item.mobile);
+				const eKey = normalizeEmail(item.email);
+				const nKey = normalizeName(item.name);
+				if (
+					(pKey && seenPhones.has(pKey)) ||
+					(eKey && seenEmails.has(eKey)) ||
+					(nKey && seenNames.has(nKey))
+				) {
+					return;
+				}
+				if (pKey) seenPhones.add(pKey);
+				if (eKey) seenEmails.add(eKey);
+				if (nKey) seenNames.add(nKey);
+				list.push({
+					id: item.id,
+					name: item.name || "Unknown",
+					pan: item.pan || "",
+					email: item.email || "",
+					isProspect: item.isProspect ?? false,
+					source: item.source,
+				});
+			};
+
+			// Fetch registered relationships, hand-picked agent leads, wizard prospects, and assigned B2B leads
+			const [relationships, manualLeads, prospects, b2bLeads] =
+				await Promise.all([
+					db
+						.select({ clientId: clientAgentRelationships.clientId })
+						.from(clientAgentRelationships)
+						.where(eq(clientAgentRelationships.agentId, agentId)),
+					db
+						.select({
+							id: agentLeads.id,
+							name: agentLeads.name,
+							email: agentLeads.email,
+							phone: agentLeads.phone,
+							source: agentLeads.source,
+						})
+						.from(agentLeads)
+						.where(eq(agentLeads.agentId, agentId))
+						.limit(500),
+					db
+						.select({
+							id: prospectClients.id,
+							name: prospectClients.name,
+							pan: prospectClients.pan,
+							email: prospectClients.email,
+							mobile: prospectClients.mobile,
+						})
+						.from(prospectClients)
+						.where(eq(prospectClients.agentId, agentId))
+						.limit(500),
+					db
+						.select({
+							id: prospectLeads.id,
+							companyName: prospectLeads.companyName,
+							primaryEmail: prospectLeads.primaryEmail,
+							primaryMobile: prospectLeads.primaryMobile,
+							source: prospectLeads.source,
+						})
+						.from(prospectLeads)
+						.where(eq(prospectLeads.assignedTo, agentId))
+						.limit(500),
+				]);
+
+			const result: any[] = [];
 			if (relationships.length > 0) {
 				const clientIds = relationships.map((r) => r.clientId).filter(Boolean);
 				if (clientIds.length > 0) {
@@ -1067,35 +1142,61 @@ export function registerRoleRoutes(app: Express) {
 							lastName: users.lastName,
 							panNumber: users.panNumber,
 							email: users.email,
+							mobile: users.mobile,
 						})
 						.from(users)
 						.where(inArray(users.id, clientIds));
 
-					clients = usersData.map((u) => ({
-						id: u.id,
-						name:
-							`${u.firstName || ""} ${u.lastName || ""}`.trim() || "Unknown",
-						pan: u.panNumber || "",
-						email: u.email || "",
-					}));
+					for (const u of usersData) {
+						addIfUnique(result, {
+							id: u.id,
+							name:
+								`${u.firstName || ""} ${u.lastName || ""}`.trim() || "Unknown",
+							pan: u.panNumber || "",
+							email: u.email || "",
+							mobile: u.mobile || "",
+							isProspect: false,
+							source: "registered",
+						});
+					}
 				}
 			}
 
-			// Also get prospects
-			const prospects = await db
-				.select()
-				.from(prospectClients)
-				.where(eq(prospectClients.agentId, agentId));
+			for (const l of manualLeads) {
+				addIfUnique(result, {
+					id: l.id,
+					name: l.name || "Unknown",
+					email: l.email || "",
+					mobile: l.phone || "",
+					isProspect: true,
+					source: l.source || "manual",
+				});
+			}
 
-			const prospectsList = prospects.map((p) => ({
-				id: p.id,
-				name: p.name || "Unknown",
-				pan: p.pan || "",
-				email: p.email || "",
-				isProspect: true,
-			}));
+			for (const p of prospects) {
+				addIfUnique(result, {
+					id: p.id,
+					name: p.name || "Unknown",
+					pan: p.pan || "",
+					email: p.email || "",
+					mobile: p.mobile || "",
+					isProspect: true,
+					source: "prospect_wizard",
+				});
+			}
 
-			res.json([...clients, ...prospectsList]);
+			for (const b of b2bLeads) {
+				addIfUnique(result, {
+					id: b.id,
+					name: b.companyName || "Unknown",
+					email: b.primaryEmail || "",
+					mobile: b.primaryMobile || "",
+					isProspect: true,
+					source: b.source || "credhive_mca",
+				});
+			}
+
+			res.json(result);
 		} catch (error: any) {
 			console.error("Error fetching clients list:", error);
 			res

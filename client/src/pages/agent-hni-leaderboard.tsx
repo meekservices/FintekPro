@@ -121,7 +121,7 @@ export default function AgentHniLeaderboard() {
 	const [sortBy, setSortBy] = useState<
 		"compositeScore" | "wealthScore" | "investableSurplus" | "estimatedNetworth"
 	>("compositeScore");
-	const [limit, setLimit] = useState(50);
+	const [limit, setLimit] = useState(200);
 
 	const { data, isLoading, refetch } = useQuery<{
 		success: boolean;
