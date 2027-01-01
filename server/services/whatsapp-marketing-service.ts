@@ -2,7 +2,11 @@
 /* eslint-disable no-console */
 import twilio from "twilio";
 import { getTwilioClient } from "./twilio-client";
-import { metaWhatsAppService } from "./meta-whatsapp-service";
+import {
+	metaWhatsAppService,
+	maskPhoneNumber,
+} from "./meta-whatsapp-service";
+import { logger } from "../logger";
 import { db } from "../db";
 import {
 	users,
@@ -267,7 +271,115 @@ class WhatsAppMarketingService {
 
 	async isAvailable(): Promise<boolean> {
 		await this.ensureInitialized();
-		return this.isConfigured;
+		return metaWhatsAppService.isConfigured || this.isConfigured;
+	}
+
+	/**
+	 * Persists a WhatsApp marketing opt-out request (e.g. "Stop promotions" quick reply).
+	 *
+	 * Purpose : Immediately honor opt-out taps to protect Meta quality rating (GREEN)
+	 *           especially while running consolidated single-number traffic.
+	 * Inputs  : rawPhone - Sender mobile number from verified Meta inbound webhook
+	 * Outputs : Promise<boolean> indicating whether a matching user record was updated
+	 * Edge cases: Returns false safely if phone is too short or DB update fails.
+	 */
+	async recordOptOutByPhone(rawPhone: string): Promise<boolean> {
+		const t0 = Date.now();
+		const cleaned = rawPhone.replace(/\D/g, "");
+		const last10Digits = cleaned.slice(-10);
+		if (last10Digits.length < 10) return false;
+		const masked = maskPhoneNumber(rawPhone);
+		try {
+			const updated = await db
+				.update(users)
+				.set({ marketingConsent: false, updatedAt: new Date() })
+				.where(sql`${users.mobile} LIKE ${"%" + last10Digits}`)
+				.returning({ id: users.id });
+			logger.info("[WhatsAppMarketing] Recorded marketing opt-out", {
+				event: "WA_MARKETING_OPTOUT",
+				mobile: masked,
+				updatedCount: updated.length,
+				latency_ms: Date.now() - t0,
+				status: "success",
+			});
+			return updated.length > 0;
+		} catch (error: unknown) {
+			logger.error("[WhatsAppMarketing] Failed to record marketing opt-out", {
+				event: "WA_MARKETING_OPTOUT_ERROR",
+				mobile: masked,
+				error: error instanceof Error ? error.message : String(error),
+				latency_ms: Date.now() - t0,
+				status: "error",
+			});
+			return false;
+		}
+	}
+
+	/**
+	 * Deterministically maps a logical marketing/utility template type to a Meta Cloud API
+	 * template name and ordered body parameter list.
+	 */
+	resolveMetaTemplatePayload(
+		templateType: keyof typeof MARKETING_TEMPLATES,
+		variables: Record<string, string>,
+	): { templateName: string; templateParams: string[] } {
+		const template = MARKETING_TEMPLATES[templateType];
+		const specificEnv =
+			process.env[`META_WA_TEMPLATE_${String(templateType).toUpperCase()}`]?.trim();
+		const recipientName =
+			variables.customer_name || variables.director_name || "Valued Client";
+
+		if (template.category === "utility") {
+			const templateName =
+				specificEnv ||
+				process.env.META_WHATSAPP_TRANSACTION_TEMPLATE?.trim() ||
+				"fintekpro_transaction_alert";
+			const refLabel =
+				variables.order_id ||
+				variables.filing_type ||
+				variables.company_name ||
+				variables.due_date ||
+				templateType.replace(/_/g, " ").toUpperCase();
+			const summaryParts = Object.entries(variables)
+				.filter(([, val]) => Boolean(val?.trim()))
+				.map(([k, val]) => `${k.replace(/_/g, " ")}: ${val.trim()}`);
+			const summaryText =
+				summaryParts.join(" | ") ||
+				`Your ${templateType.replace(/_/g, " ")} has been updated`;
+			return {
+				templateName,
+				templateParams: [refLabel, summaryText],
+			};
+		}
+
+		const templateName =
+			specificEnv ||
+			process.env.META_WHATSAPP_FESTIVAL_TEMPLATE?.trim() ||
+			"fintekpro_festival_greeting";
+		const occasionTitle =
+			variables.offer_title ||
+			variables.company_name ||
+			variables.fund_name ||
+			`${templateType.replace(/_/g, " ")}${variables.festival_year ? ` ${variables.festival_year}` : variables.year ? ` ${variables.year}` : ""}`;
+		const customDetail =
+			variables.custom_message ||
+			variables.birthday_message ||
+			variables.offer_details ||
+			Object.entries(variables)
+				.filter(
+					([k, val]) =>
+						k !== "customer_name" &&
+						k !== "director_name" &&
+						Boolean(val?.trim()),
+				)
+				.map(([k, val]) => `${k.replace(/_/g, " ")}: ${val.trim()}`)
+				.join(" | ") ||
+			"Wishing you health, happiness, and steady progress.";
+
+		return {
+			templateName,
+			templateParams: [recipientName, occasionTitle, customDetail],
+		};
 	}
 
 	private formatWhatsAppNumber(mobile: string): string {
@@ -286,6 +398,53 @@ class WhatsAppMarketingService {
 		templateType: keyof typeof MARKETING_TEMPLATES,
 		variables: Record<string, string>,
 	): Promise<WhatsAppMarketingResult> {
+		const template = MARKETING_TEMPLATES[templateType];
+		if (!template) {
+			return {
+				success: false,
+				error: `Unknown WhatsApp template: ${String(templateType)}`,
+				usedTemplate: false,
+			};
+		}
+
+		// Primary transport: Meta WhatsApp Cloud API (single number pre-100 clients;
+		// override via META_WHATSAPP_MARKETING_PHONE_NUMBER_ID post-100 expansion).
+		if (metaWhatsAppService.isConfigured) {
+			const { templateName, templateParams } = this.resolveMetaTemplatePayload(
+				templateType,
+				variables,
+			);
+			const marketingPhoneId =
+				process.env.META_WHATSAPP_MARKETING_PHONE_NUMBER_ID?.trim() ||
+				undefined;
+			const metaResult = await metaWhatsAppService.sendMessage({
+				mobile: to,
+				message: "",
+				templateName,
+				templateParams,
+				...(marketingPhoneId ? { phoneNumberId: marketingPhoneId } : {}),
+			});
+			if (metaResult.success) {
+				return {
+					success: true,
+					messageSid: metaResult.messageId,
+					status: "sent",
+					usedTemplate: true,
+				};
+			}
+			logger.warn(
+				"[WhatsAppMarketing] Meta template send failed, checking Twilio fallback",
+				{
+					event: "WA_MARKETING_META_FALLBACK",
+					mobile: maskPhoneNumber(to),
+					templateType: String(templateType),
+					templateName,
+					error_code: metaResult.errorCode,
+					status: "fallback",
+				},
+			);
+		}
+
 		await this.ensureInitialized();
 
 		if (!this.isConfigured) {
@@ -299,8 +458,7 @@ class WhatsAppMarketingService {
 			};
 		}
 
-		const template = MARKETING_TEMPLATES[templateType];
-		if (!template || !template.contentSid) {
+		if (!template.contentSid) {
 			console.warn(
 				`⚠️ Template ${templateType} not configured — WhatsApp marketing requires an approved template ContentSid`,
 			);
@@ -659,7 +817,7 @@ class WhatsAppMarketingService {
 			language: "en",
 			category: template.category.toUpperCase(),
 			status: "APPROVED",
-			configured: !!template.contentSid,
+			configured: metaWhatsAppService.isConfigured || !!template.contentSid,
 			variables: template.variables,
 			bodyText: previewTexts[type] || `Hello {{customer_name}}, here is an update regarding ${template.name.replace(/_/g, " ")}.`,
 		}));

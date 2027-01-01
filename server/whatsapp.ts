@@ -47,6 +47,12 @@ export interface WhatsAppServiceStatus {
 	isIris: boolean;
 	provider: "meta" | "iris" | "twilio" | "none";
 	businessNumber: string;
+	scalingPolicy: {
+		mode: "single_number_consolidated" | "multi_number_segmented";
+		clientThresholdForExpansion: number;
+		plannedAdditionalNumbers: number;
+		expansionSequence: string[];
+	};
 }
 
 export class WhatsAppService {
@@ -321,6 +327,18 @@ export class WhatsAppService {
 			isIris: this.isIrisEnabled,
 			provider,
 			businessNumber: metaWhatsAppService.businessNumber,
+			scalingPolicy: {
+				mode: process.env.META_WHATSAPP_MARKETING_PHONE_NUMBER_ID?.trim()
+					? "multi_number_segmented"
+					: "single_number_consolidated",
+				clientThresholdForExpansion: 100,
+				plannedAdditionalNumbers: 3,
+				expansionSequence: [
+					"uprank.fintekpro.com",
+					"gurukul.fintekpro.com",
+					"marketing-or-taxlegal",
+				],
+			},
 		};
 	}
 

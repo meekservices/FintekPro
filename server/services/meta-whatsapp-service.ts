@@ -23,6 +23,11 @@ export interface MetaWhatsAppSendOptions {
 	 * Required by Meta Cloud API for Authentication templates with a Copy Code button.
 	 */
 	buttonUrlParam?: string;
+	/**
+	 * Optional override Phone Number ID for post-100-client multi-number segmentation.
+	 * Defaults to `META_WHATSAPP_PHONE_NUMBER_ID` (single consolidated line +91 96868 54321).
+	 */
+	phoneNumberId?: string;
 	/** Optional idempotency / correlation key for structured audit logging. */
 	correlationId?: string;
 }
@@ -54,6 +59,8 @@ export interface MetaWebhookInboundMessage {
 	type: string;
 	text?: string;
 	timestamp?: string;
+	/** True when inbound message matches an explicit marketing opt-out phrase or quick-reply button. */
+	isOptOut?: boolean;
 }
 
 export interface MetaWebhookProcessResult {
@@ -341,7 +348,8 @@ class MetaWhatsAppService {
 		opts: MetaWhatsAppSendOptions,
 	): Promise<MetaWhatsAppSendResult> {
 		const t0 = Date.now();
-		if (!this.isConfigured) {
+		const activePhoneId = opts.phoneNumberId?.trim() || this.phoneNumberId;
+		if (!this.accessToken || !activePhoneId) {
 			return {
 				success: false,
 				error: "Meta WhatsApp Cloud API is not configured",
@@ -361,7 +369,7 @@ class MetaWhatsAppService {
 			};
 		}
 
-		const url = `https://graph.facebook.com/${this.apiVersion}/${this.phoneNumberId}/messages`;
+		const url = `https://graph.facebook.com/${this.apiVersion}/${activePhoneId}/messages`;
 		const payload = this.buildPayload(opts, to);
 
 		let lastError = "Meta WhatsApp API request failed";
@@ -579,6 +587,10 @@ class MetaWhatsAppService {
 							type?: string;
 							timestamp?: string;
 							text?: { body?: string };
+							button?: { text?: string; payload?: string };
+							interactive?: {
+								button_reply?: { id?: string; title?: string };
+							};
 						}>;
 						statuses?: Array<{
 							id?: string;
@@ -639,12 +651,23 @@ class MetaWhatsAppService {
 				if (Array.isArray(value.messages)) {
 					for (const msg of value.messages) {
 						if (!msg.id || !msg.from) continue;
+						const extractedText =
+							msg.text?.body ||
+							msg.button?.text ||
+							msg.interactive?.button_reply?.title;
+						const isOptOut = Boolean(
+							extractedText &&
+								/^(stop|stop promotions|unsubscribe|opt[- ]?out)$/i.test(
+									extractedText.trim(),
+								),
+						);
 						const inbound: MetaWebhookInboundMessage = {
 							messageId: msg.id,
 							from: msg.from,
 							type: msg.type || "unknown",
-							text: msg.text?.body,
+							text: extractedText,
 							timestamp: msg.timestamp,
+							isOptOut,
 						};
 						inboundMessages.push(inbound);
 						logger.info("[MetaWhatsApp] Inbound message received", {
@@ -652,6 +675,7 @@ class MetaWhatsAppService {
 							messageId: msg.id,
 							from: maskPhoneNumber(msg.from),
 							messageType: inbound.type,
+							isOptOut,
 							latency_ms: Date.now() - t0,
 							status: "success",
 						});

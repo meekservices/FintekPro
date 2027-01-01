@@ -26,6 +26,7 @@ import {
 	whatsappDispatcher,
 	resolveProviderOrder,
 } from "../services/whatsapp-dispatcher";
+import { whatsAppMarketingService } from "../services/whatsapp-marketing-service";
 import { irisKfintechService } from "../services/iris-kfintech-service";
 import { twilioWhatsAppService } from "../services/twilio-whatsapp-service";
 
@@ -351,6 +352,124 @@ describe("Meta WhatsApp Cloud API Service", () => {
 		expect(resetBody.template.components).toEqual([
 			{ type: "body", parameters: [{ type: "text", text: "999888" }] },
 		]);
+	});
+
+	it("supports optional phoneNumberId override (defaulting to primary consolidated line) and detects opt-out quick replies", async () => {
+		process.env.META_WHATSAPP_ACCESS_TOKEN = "test-token";
+		process.env.META_WHATSAPP_PHONE_NUMBER_ID = "1503048006234025";
+
+		const fetchMock = vi.fn().mockResolvedValue({
+			ok: true,
+			status: 200,
+			text: async () => JSON.stringify({ messages: [{ id: "wamid.override1" }] }),
+		});
+		vi.stubGlobal("fetch", fetchMock);
+
+		await metaWhatsAppService.sendMessage({ mobile: "9876543210", message: "Primary" });
+		expect(String(fetchMock.mock.calls[0][0])).toContain("/1503048006234025/messages");
+
+		await metaWhatsAppService.sendMessage({
+			mobile: "9876543210",
+			message: "Segmented",
+			phoneNumberId: "9999888877776666",
+		});
+		expect(String(fetchMock.mock.calls[1][0])).toContain("/9999888877776666/messages");
+
+		const summary = metaWhatsAppService.handleWebhookPayload({
+			object: "whatsapp_business_account",
+			entry: [
+				{
+					changes: [
+						{
+							value: {
+								messages: [
+									{
+										id: "wamid.btn1",
+										from: "919876543210",
+										type: "button",
+										button: { text: "Stop promotions" },
+									},
+									{
+										id: "wamid.int1",
+										from: "919876543210",
+										type: "interactive",
+										interactive: {
+											button_reply: { id: "opt_out", title: "STOP" },
+										},
+									},
+									{
+										id: "wamid.txt1",
+										from: "919876543210",
+										type: "text",
+										text: { body: "Hi, portfolio status?" },
+									},
+								],
+							},
+						},
+					],
+				},
+			],
+		});
+		expect(summary.inboundMessages[0].isOptOut).toBe(true);
+		expect(summary.inboundMessages[0].text).toBe("Stop promotions");
+		expect(summary.inboundMessages[1].isOptOut).toBe(true);
+		expect(summary.inboundMessages[2].isOptOut).toBe(false);
+	});
+
+	it("routes utility and festival templates via Meta Cloud API and honors META_WHATSAPP_MARKETING_PHONE_NUMBER_ID post-100", async () => {
+		process.env.META_WHATSAPP_ACCESS_TOKEN = "test-token";
+		process.env.META_WHATSAPP_PHONE_NUMBER_ID = "1503048006234025";
+		delete process.env.META_WHATSAPP_MARKETING_PHONE_NUMBER_ID;
+		delete process.env.META_WHATSAPP_TRANSACTION_TEMPLATE;
+		delete process.env.META_WHATSAPP_FESTIVAL_TEMPLATE;
+
+		const sendSpy = vi
+			.spyOn(metaWhatsAppService, "sendMessage")
+			.mockResolvedValue({ success: true, messageId: "wamid.mkt1" });
+
+		const utilRes = await whatsAppMarketingService.sendTemplateMessage(
+			"9876543210",
+			"order_update",
+			{
+				order_id: "ORD-101",
+				order_status: "Executed",
+				order_details: "SIP processed",
+			},
+		);
+		expect(utilRes.success).toBe(true);
+		expect(sendSpy).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				templateName: "fintekpro_transaction_alert",
+				templateParams: [
+					"ORD-101",
+					"order id: ORD-101 | order status: Executed | order details: SIP processed",
+				],
+			}),
+		);
+		expect(sendSpy.mock.calls[0][0].phoneNumberId).toBeUndefined();
+
+		process.env.META_WHATSAPP_MARKETING_PHONE_NUMBER_ID = "2222333344445555";
+		const festRes = await whatsAppMarketingService.sendTemplateMessage(
+			"9876543210",
+			"diwali_greeting",
+			{
+				customer_name: "Sangram",
+				festival_year: "2027",
+				custom_message: "Prosperity and happiness!",
+			},
+		);
+		expect(festRes.success).toBe(true);
+		expect(sendSpy).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				templateName: "fintekpro_festival_greeting",
+				phoneNumberId: "2222333344445555",
+				templateParams: [
+					"Sangram",
+					"diwali greeting 2027",
+					"Prosperity and happiness!",
+				],
+			}),
+		);
 	});
 });
 
