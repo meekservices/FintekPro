@@ -121,6 +121,11 @@ jobs:
             fi
           done
 
+          REDIS_SECRET_FLAG=""
+          if printf '%s\n' "$EXISTING_SECRETS" | grep -qx "REDIS_URL"; then
+            REDIS_SECRET_FLAG="REDIS_URL=REDIS_URL:latest,"
+          fi
+
           LIVE_SECRET_NAMES=$(gcloud run services describe "${{ env.APP_SERVICE }}" \
             --project="${{ env.PROJECT_ID }}" \
             --region="${{ env.REGION }}" \
@@ -218,7 +223,7 @@ jobs:
 
           candidates = live | desired
           pruned = sorted(candidates - existing)
-          resolved = sorted(candidates & existing)
+          resolved = sorted((candidates & existing) - {"REDIS_URL"})
 
           if pruned:
               print(f"🧹 Pruning missing/retired secrets from Cloud Run spec: {', '.join(pruned)}", file=sys.stderr)
@@ -251,7 +256,7 @@ jobs:
             --liveness-probe=initialDelaySeconds=30,periodSeconds=15,timeoutSeconds=5,failureThreshold=3,httpGet.port=8080,httpGet.path=/api/health \
             --allow-unauthenticated \
             --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=3072,DEBUG_SUBDOMAIN=false,CUSTOM_DOMAIN=fintekpro.com,RUN_STARTUP_MIGRATIONS=false,RUN_BACKGROUND_SCHEDULERS=false,PRIVATE_OBJECT_DIR=gs://fintekpro-documents/private,ALLOW_TESTER_BYPASS=false" \
-            --set-secrets="$SECRET_MAPPINGS"
+            --set-secrets="${REDIS_SECRET_FLAG}${SECRET_MAPPINGS}"
 
       # 2. Deploy Firebase Hosting strictly AFTER schema migrations and Cloud Run backend succeed
       #    (Python service is deployed independently by deploy-python.yml to prevent secret/revision races)
