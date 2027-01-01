@@ -990,6 +990,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 				health?: {
 					dbStatus?: string;
 					aiMode?: string;
+					workspaceMailMode?: string;
 					paymentGateways?: {
 						cashfree?: boolean | { configured?: boolean; environment?: string };
 						phonepe?: boolean | { configured?: boolean; environment?: string };
@@ -1032,6 +1033,15 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 					paidCampuses: number;
 					totalEnrolledSeats: number;
 					estimatedPilotArrPipelineInr: number;
+					leadPipeline?: {
+						totalLeads: number;
+						odishaLeads: number;
+						invitedLeads: number;
+						pilotActiveLeads: number;
+						paidAnnualLeads: number;
+						optedOutLeads: number;
+						totalEstimatedSeats: number;
+					};
 				};
 				acceptability?: {
 					avgGapsScore: number;
