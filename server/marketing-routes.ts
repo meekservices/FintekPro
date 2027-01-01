@@ -7,13 +7,14 @@ import {
 	marketingCampaigns,
 	campaignRecipients,
 	prospectClients,
+	clientAgentRelationships,
 	leadActivities,
 	clientIntelligence,
 	users,
 	whatsappContacts,
 } from "../shared/schema";
 import { prospectLeads } from "@shared/schema/crm";
-import { eq, and, desc, sql, ilike, gte, lte, count } from "drizzle-orm";
+import { eq, and, desc, sql, ilike, gte, lte, count, inArray } from "drizzle-orm";
 import { twilioWhatsAppService } from "./services/twilio-whatsapp-service";
 import { smsMarketingService } from "./services/sms-marketing-service";
 import { whatsAppMarketingService } from "./services/whatsapp-marketing-service";
@@ -31,6 +32,16 @@ import { requireAdmin, requireAuth } from "./middleware/roleMiddleware";
 import { emailService } from "./email-service";
 
 export function registerMarketingRoutes(app: Express) {
+	/**
+	 * Sanitizes template parameters for Meta Graph API (rejects newlines, tabs, >4 spaces).
+	 */
+	function sanitizeMetaTemplateParam(value: string, maxLen = 400): string {
+		return value
+			.replace(/[\r\n\t]+/g, " ")
+			.replace(/ {5,}/g, " ")
+			.trim()
+			.slice(0, maxLen);
+	}
 	// ============================================================================
 	// MARKETING CAMPAIGNS - Email & WhatsApp
 	// ============================================================================
@@ -2858,28 +2869,49 @@ export function registerMarketingRoutes(app: Express) {
 					return apiResponse.badRequest(res, "Invalid festival ID");
 				}
 
-				// Get all active clients
-				const clients = await db.select().from(users);
+				// Get all active clients who have not opted out of marketing
+				const allClients = await db.select().from(users);
+				const clients = allClients.filter((c) => c.marketingConsent !== false);
 				const recipientCount = clients.length;
 
+				let metaSent = 0;
 				let irisSent = 0;
 				let twilioSent = 0;
 				let waFailed = 0;
 				let emailSent = 0;
 
-				// 1. WhatsApp dispatch
+				// 1. WhatsApp dispatch (Meta Cloud API primary with approved festival template)
 				if (channel === "whatsapp" || channel === "both") {
+					const festivalTemplate =
+						process.env.META_WHATSAPP_FESTIVAL_TEMPLATE?.trim() ||
+						"fintekpro_festival_greeting";
+					const currentYear = new Date().getFullYear();
+					const occasionLabel = festival.name.includes(String(currentYear))
+						? festival.name
+						: `${festival.name} ${currentYear}`;
 					const waRecipients = clients
 						.filter((c) => !!c.mobile?.trim())
-						.map((c) => ({
-							mobile: c.mobile!.trim(),
-							message: `${festival.name} Greetings: ${festival.message}\n\n— Team FintekPro`,
-							category: "FESTIVAL_GREETING" as const,
-						}));
+						.map((c) => {
+							const recipientName =
+								[c.firstName, c.lastName].filter(Boolean).join(" ").trim() ||
+								"Valued Client";
+							return {
+								mobile: c.mobile!.trim(),
+								message: `${festival.name} Greetings: ${festival.message}\n\n— Team FintekPro`,
+								category: "FESTIVAL_GREETING" as const,
+								metaTemplateName: festivalTemplate,
+								metaTemplateParams: [
+									sanitizeMetaTemplateParam(recipientName, 80),
+									sanitizeMetaTemplateParam(occasionLabel, 80),
+									sanitizeMetaTemplateParam(festival.message, 400),
+								],
+							};
+						});
 
 					if (waRecipients.length > 0) {
 						try {
 							const bulkRes = await whatsappDispatcher.sendBulk(waRecipients);
+							metaSent = bulkRes.metaSent;
 							irisSent = bulkRes.irisSent;
 							twilioSent = bulkRes.twilioSent;
 							waFailed = bulkRes.failed;
@@ -2912,7 +2944,7 @@ export function registerMarketingRoutes(app: Express) {
 					}
 				}
 
-				const actualSent = irisSent + twilioSent + emailSent;
+				const actualSent = metaSent + irisSent + twilioSent + emailSent;
 
 				// Create campaign record
 				const [campaign] = await db
@@ -2935,7 +2967,7 @@ export function registerMarketingRoutes(app: Express) {
 					.returning();
 
 				console.log(
-					`📧 Festival Campaign Dispatched: ${festival.name} - sent=${actualSent} recipients=${recipientCount} via ${channel}`,
+					`📧 Festival Campaign Dispatched: ${festival.name} - sent=${actualSent} (meta=${metaSent} iris=${irisSent} twilio=${twilioSent} email=${emailSent} failed=${waFailed}) recipients=${recipientCount} via ${channel}`,
 				);
 
 				res.json({
@@ -2945,9 +2977,11 @@ export function registerMarketingRoutes(app: Express) {
 					channel,
 					recipientCount,
 					sentCount: actualSent,
+					metaSent,
 					irisSent,
 					twilioSent,
 					emailSent,
+					failedCount: waFailed,
 					message: `Festival greetings sent to ${actualSent} recipients (${recipientCount} eligible)`,
 				});
 			} catch (error) {
@@ -2977,21 +3011,75 @@ export function registerMarketingRoutes(app: Express) {
 
 				const agentId = req.user.id;
 
-				// 1. Admin-assigned leads (prospectLeads table)
-				const assignedLeads = await db
-					.select()
-					.from(prospectLeads)
-					.where(eq(prospectLeads.assignedTo, agentId))
-					.limit(200);
+				// 1. Registered clients linked via users.agentId or clientAgentRelationships
+				const [directClients, relationshipRows, assignedLeads, ownProspects] =
+					await Promise.all([
+						db
+							.select({
+								id: users.id,
+								firstName: users.firstName,
+								lastName: users.lastName,
+								email: users.email,
+								mobile: users.mobile,
+								marketingConsent: users.marketingConsent,
+							})
+							.from(users)
+							.where(eq(users.agentId, agentId))
+							.limit(500),
+						db
+							.select({ clientId: clientAgentRelationships.clientId })
+							.from(clientAgentRelationships)
+							.where(eq(clientAgentRelationships.agentId, agentId))
+							.limit(500),
+						db
+							.select()
+							.from(prospectLeads)
+							.where(eq(prospectLeads.assignedTo, agentId))
+							.limit(200),
+						db
+							.select()
+							.from(prospectClients)
+							.where(eq(prospectClients.agentId, agentId))
+							.limit(200),
+					]);
 
-				// 2. Agent's own prospects created via the prospect wizard (prospectClients table)
-				const ownProspects = await db
-					.select()
-					.from(prospectClients)
-					.where(eq(prospectClients.agentId, agentId))
-					.limit(200);
+				const relClientIds = Array.from(
+					new Set(relationshipRows.map((r) => r.clientId).filter(Boolean)),
+				);
+				const relClients =
+					relClientIds.length > 0
+						? await db
+								.select({
+									id: users.id,
+									firstName: users.firstName,
+									lastName: users.lastName,
+									email: users.email,
+									mobile: users.mobile,
+									marketingConsent: users.marketingConsent,
+								})
+								.from(users)
+								.where(inArray(users.id, relClientIds))
+						: [];
+
+				// Merge & deduplicate registered users (respecting explicit opt-outs)
+				const registeredMap = new Map<string, (typeof directClients)[number]>();
+				for (const u of [...directClients, ...relClients]) {
+					if (u.marketingConsent === false) continue;
+					registeredMap.set(u.id, u);
+				}
 
 				const raw = [
+					...Array.from(registeredMap.values()).map((u) => ({
+						id: u.id,
+						name:
+							[u.firstName, u.lastName].filter(Boolean).join(" ").trim() ||
+							u.email ||
+							"Valued Client",
+						email: u.email || null,
+						phone: u.mobile || null,
+						status: "active",
+						source: "client" as const,
+					})),
 					...assignedLeads.map((p) => ({
 						id: p.id,
 						name: p.companyName || "",
@@ -3010,8 +3098,8 @@ export function registerMarketingRoutes(app: Express) {
 					})),
 				];
 
-				// Deduplicate by phone — prefer 'prospect' source; skip contacts with both
-				// email and phone missing or with masked phone numbers (JustDial format)
+				// Deduplicate by phone/email — prefer registered 'client' source; skip contacts
+				// with both email and phone missing or masked phone numbers (JustDial format)
 				const isMaskedPhone = (ph: string | null) =>
 					!ph || ph.startsWith("+XXXX");
 				const seen = new Map<string, (typeof raw)[number]>();
@@ -3021,11 +3109,11 @@ export function registerMarketingRoutes(app: Express) {
 
 					const key =
 						contact.phone && !isMaskedPhone(contact.phone)
-							? `phone:${contact.phone}`
-							: `email:${contact.email}`;
+							? `phone:${contact.phone.replace(/\D/g, "").slice(-10)}`
+							: `email:${contact.email?.toLowerCase()}`;
 
 					const existing = seen.get(key);
-					if (!existing || contact.source === "prospect") {
+					if (!existing || (existing.source !== "client" && contact.source === "client")) {
 						seen.set(key, contact);
 					}
 				}
@@ -3118,8 +3206,19 @@ export function registerMarketingRoutes(app: Express) {
 					);
 				}
 
-				// Fetch from both tables — assigned leads and agent's own prospects
-				const [leadsRows, prospectsRows] = await Promise.all([
+				// Fetch from all three tables — registered clients, assigned leads, and agent's own prospects
+				const [userRows, leadsRows, prospectsRows] = await Promise.all([
+					db
+						.select({
+							id: users.id,
+							firstName: users.firstName,
+							lastName: users.lastName,
+							email: users.email,
+							mobile: users.mobile,
+							marketingConsent: users.marketingConsent,
+						})
+						.from(users)
+						.where(sql`${users.id} = ANY(${clientIds})`),
 					db
 						.select()
 						.from(prospectLeads)
@@ -3130,19 +3229,29 @@ export function registerMarketingRoutes(app: Express) {
 						.where(sql`${prospectClients.id} = ANY(${clientIds})`),
 				]);
 
-				// Normalize to a common shape
+				// Normalize to a common shape (respecting explicit marketing opt-outs on registered users)
 				const clients = [
+					...userRows
+						.filter((u) => u.marketingConsent !== false)
+						.map((u) => ({
+							id: u.id,
+							name:
+								[u.firstName, u.lastName].filter(Boolean).join(" ").trim() ||
+								"Valued Client",
+							email: u.email || null,
+							phone: u.mobile || null,
+						})),
 					...leadsRows.map((p) => ({
 						id: p.id,
-						name: p.companyName,
-						email: p.primaryEmail,
-						phone: p.primaryMobile,
+						name: p.companyName || "Valued Client",
+						email: p.primaryEmail || null,
+						phone: p.primaryMobile || null,
 					})),
 					...prospectsRows.map((p) => ({
 						id: p.id,
-						name: p.name,
-						email: p.email,
-						phone: p.mobile,
+						name: p.name || "Valued Client",
+						email: p.email || null,
+						phone: p.mobile || null,
 					})),
 				];
 
@@ -3150,35 +3259,40 @@ export function registerMarketingRoutes(app: Express) {
 					return apiResponse.badRequest(res, "No valid clients found");
 				}
 
-				// Filter clients with valid emails
 				const emailClients = clients.filter((c) => c.email);
+				const resolvedChannel =
+					channel === "email" || channel === "whatsapp" || channel === "both"
+						? channel
+						: "whatsapp";
 
 				console.log(
-					`📧 Agent ${req.user.id} sending ${festivalId} greetings to ${clientIds.length} clients via ${channel}`,
+					`📧 Agent ${req.user.id} sending ${festivalId} greetings to ${clients.length} contacts via ${resolvedChannel}`,
 				);
 
-				let sentCount = 0;
-				let zohoCampaignKey: string | null = null;
-				// WhatsApp delivery breakdown (populated by the whatsapp branch below)
+				let metaSent = 0;
 				let irisSent = 0;
 				let twilioSent = 0;
+				let emailSent = 0;
 				let failedCount = 0;
+				const zohoCampaignKey: string | null = null;
 
-				// For email channel, dispatch via Google Workspace EmailService
-				if (channel === "email" && emailClients.length > 0) {
+				const [agent] = await db
+					.select()
+					.from(users)
+					.where(eq(users.id, req.user.id))
+					.limit(1);
+				const agentName =
+					[agent?.firstName, agent?.lastName].filter(Boolean).join(" ") ||
+					(req.user as any)?.username ||
+					"Your Financial Advisor";
+				const festivalData = getFestivalData(festivalId);
+
+				// Email dispatch
+				if (
+					(resolvedChannel === "email" || resolvedChannel === "both") &&
+					emailClients.length > 0
+				) {
 					try {
-						const [agent] = await db
-							.select()
-							.from(users)
-							.where(eq(users.id, req.user.id))
-							.limit(1);
-
-						const agentName =
-							[agent?.firstName, agent?.lastName].filter(Boolean).join(" ") ||
-							(req.user as any)?.username ||
-							"Your Financial Advisor";
-
-						const festivalData = getFestivalData(festivalId);
 						const htmlContent = generateFestivalEmailHtml({
 							festivalName: festivalData.name,
 							festivalEmoji: festivalData.emoji,
@@ -3196,7 +3310,7 @@ export function registerMarketingRoutes(app: Express) {
 								subject,
 								html: htmlContent,
 							});
-							if (ok) sentCount++;
+							if (ok) emailSent++;
 							else failedCount++;
 						}
 					} catch (emailErr) {
@@ -3204,22 +3318,22 @@ export function registerMarketingRoutes(app: Express) {
 							"⚠️ Workspace email dispatch failed for festival greetings:",
 							emailErr,
 						);
-						failedCount = emailClients.length;
+						failedCount += emailClients.length;
 					}
-				} else if (channel === "whatsapp") {
-					// WhatsApp — IRIS primary → Twilio fallback via dispatcher
-					const festivalData = getFestivalData(festivalId);
-					const [agent] = await db
-						.select()
-						.from(users)
-						.where(eq(users.id, req.user.id))
-						.limit(1);
-					const agentName =
-						[agent?.firstName, agent?.lastName].filter(Boolean).join(" ") ||
-						"Your Financial Advisor";
+				}
+
+				// WhatsApp dispatch — Meta Cloud API primary (fintekpro_festival_greeting) → IRIS → Twilio fallback
+				if (resolvedChannel === "whatsapp" || resolvedChannel === "both") {
+					const festivalTemplate =
+						process.env.META_WHATSAPP_FESTIVAL_TEMPLATE?.trim() ||
+						"fintekpro_festival_greeting";
+					const currentYear = new Date().getFullYear();
+					const occasionLabel = festivalData.name.includes(String(currentYear))
+						? festivalData.name
+						: `${festivalData.name} ${currentYear}`;
 					const greetingText =
 						customMessage ||
-						`${festivalData.emoji} Happy ${festivalData.name}! Warm wishes from ${agentName}.`;
+						`${festivalData.message} Warm wishes from ${agentName}.`;
 
 					const dispatchList = clients
 						.filter((c) => !!c.phone?.trim() && !c.phone.startsWith("+XXXX"))
@@ -3230,21 +3344,25 @@ export function registerMarketingRoutes(app: Express) {
 							pan: (c as any).pan ?? undefined,
 							agentName,
 							mediaUrl: imageUrl || undefined,
+							metaTemplateName: festivalTemplate,
+							metaTemplateParams: [
+								sanitizeMetaTemplateParam(c.name || "Valued Client", 80),
+								sanitizeMetaTemplateParam(occasionLabel, 80),
+								sanitizeMetaTemplateParam(greetingText, 400),
+							],
 						}));
 
 					const bulk = await whatsappDispatcher.sendBulk(dispatchList);
+					metaSent = bulk.metaSent;
 					irisSent = bulk.irisSent;
 					twilioSent = bulk.twilioSent;
-					failedCount = bulk.failed;
-					sentCount = irisSent + twilioSent;
-
-					console.log(
-						`📱 Festival greetings [${festivalId}]: iris=${irisSent} twilio=${twilioSent} failed=${failedCount}`,
-					);
-				} else {
-					// Other channels — simulation
-					sentCount = clients.length;
+					failedCount += bulk.failed;
 				}
+
+				const sentCount = metaSent + irisSent + twilioSent + emailSent;
+				console.log(
+					`📱 Festival greetings [${festivalId}] via ${resolvedChannel}: meta=${metaSent} iris=${irisSent} twilio=${twilioSent} email=${emailSent} failed=${failedCount}`,
+				);
 
 				// Log the activity — only against a valid prospectLeads row (FK constraint)
 				const leadIdForLog = leadsRows[0]?.id ?? null;
@@ -3254,7 +3372,7 @@ export function registerMarketingRoutes(app: Express) {
 							leadId: leadIdForLog,
 							activityType: "festival_greeting",
 							subject: `${festivalId} Greetings Sent`,
-							description: `Sent ${festivalId} festival greetings to ${sentCount} clients via ${channel}`,
+							description: `Sent ${festivalId} festival greetings to ${sentCount} clients via ${resolvedChannel}`,
 							performedBy: req.user.id,
 						} as Parameters<typeof db.insert>[0] extends { values: infer V }
 							? V
@@ -3269,14 +3387,15 @@ export function registerMarketingRoutes(app: Express) {
 					message: `Festival greetings sent to ${sentCount} clients`,
 					sentCount,
 					zohoCampaignKey,
-					channel,
-					// WhatsApp delivery breakdown (for audit log and frontend toast)
-					...(channel === "whatsapp"
-						? { irisSent, twilioSent, failedCount }
-						: {}),
+					channel: resolvedChannel,
+					metaSent,
+					irisSent,
+					twilioSent,
+					emailSent,
+					failedCount,
 					meta: {
 						timestamp: new Date().toISOString(),
-						version: "2.0.0",
+						version: "2.1.0",
 					},
 				});
 			} catch (error) {

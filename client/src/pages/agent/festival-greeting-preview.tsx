@@ -864,8 +864,8 @@ export default function FestivalGreetingPreview() {
 	>("create");
 	const [selectedClients, setSelectedClients] = useState<string[]>([]);
 	const [marketingChannel, setMarketingChannel] = useState<
-		"email" | "whatsapp"
-	>("email");
+		"email" | "whatsapp" | "both"
+	>("whatsapp");
 	const [searchQuery, setSearchQuery] = useState("");
 	const [sourceFilter, setSourceFilter] = useState<
 		"all" | "client" | "prospect"
@@ -924,7 +924,8 @@ export default function FestivalGreetingPreview() {
 		!ph || ph.startsWith("+XXXX");
 	const isReachable = (c: any) => {
 		if (marketingChannel === "email") return !!c.email;
-		return !isMaskedPhone(c.phone);
+		if (marketingChannel === "whatsapp") return !isMaskedPhone(c.phone);
+		return !!c.email || !isMaskedPhone(c.phone);
 	};
 
 	// Filtered & deduplicated contacts list
@@ -955,13 +956,17 @@ export default function FestivalGreetingPreview() {
 			});
 		},
 		onSuccess: (data: any) => {
-			const irisLine =
-				data.irisSent > 0
-					? ` (${data.irisSent} via IRIS KFintech${data.twilioSent > 0 ? `, ${data.twilioSent} via Twilio` : ""})`
-					: "";
+			const parts: string[] = [];
+			if (data.metaSent > 0) parts.push(`${data.metaSent} via Meta WhatsApp`);
+			if (data.irisSent > 0) parts.push(`${data.irisSent} via IRIS KFintech`);
+			if (data.twilioSent > 0) parts.push(`${data.twilioSent} via Twilio`);
+			if (data.emailSent > 0) parts.push(`${data.emailSent} via Email`);
+			const breakdown = parts.length > 0 ? ` (${parts.join(", ")})` : "";
+			const failedNote =
+				data.failedCount > 0 ? ` · ${data.failedCount} failed` : "";
 			toast({
 				title: "Greetings Sent!",
-				description: `Festival greetings sent to ${data.sentCount || selectedClients.length} clients${irisLine}.`,
+				description: `Festival greetings sent to ${data.sentCount ?? 0} contacts${breakdown}${failedNote}.`,
 			});
 			setSelectedClients([]);
 			queryClient.invalidateQueries({
@@ -989,8 +994,11 @@ export default function FestivalGreetingPreview() {
 
 		let imageUrl: string | undefined;
 
-		// For WhatsApp, capture and upload the greeting card image
-		if (marketingChannel === "whatsapp" && templateRef.current) {
+		// For WhatsApp / Both, capture and upload the greeting card image
+		if (
+			(marketingChannel === "whatsapp" || marketingChannel === "both") &&
+			templateRef.current
+		) {
 			try {
 				setGreetingImageUploading(true);
 				const canvas = await captureGreetingCanvas();
@@ -1179,7 +1187,9 @@ export default function FestivalGreetingPreview() {
 											<AlertTriangle className="h-3.5 w-3.5 flex-shrink-0" />
 											{marketingChannel === "email"
 												? `${allClients.filter((c) => !c.email).length} contacts have no email — click the pencil to add one.`
-												: `${allClients.filter((c) => isMaskedPhone(c.phone)).length} contacts have masked phone numbers.`}
+												: marketingChannel === "whatsapp"
+													? `${allClients.filter((c) => isMaskedPhone(c.phone)).length} contacts have masked or missing phone numbers.`
+													: `${allClients.filter((c) => !c.email && isMaskedPhone(c.phone)).length} contacts have neither email nor valid phone.`}
 										</div>
 										<label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer select-none flex-shrink-0">
 											<input
@@ -1317,8 +1327,9 @@ export default function FestivalGreetingPreview() {
 														</div>
 
 														<div className="flex items-center gap-2 flex-shrink-0">
-															{/* Pencil icon to add email (only when email channel + no email) */}
-															{marketingChannel === "email" &&
+															{/* Pencil icon to add email (when email or both channel + no email) */}
+															{(marketingChannel === "email" ||
+																marketingChannel === "both") &&
 																!client.email &&
 																!isEditingThis && (
 																	<button
@@ -1427,17 +1438,6 @@ export default function FestivalGreetingPreview() {
 							</CardHeader>
 							<CardContent className="space-y-2">
 								<Button
-									variant={marketingChannel === "email" ? "default" : "outline"}
-									className="w-full justify-start"
-									onClick={() => {
-										setMarketingChannel("email");
-										setSelectedClients([]);
-									}}
-								>
-									<Mail className="h-4 w-4 mr-2" />
-									Email
-								</Button>
-								<Button
 									variant={
 										marketingChannel === "whatsapp" ? "default" : "outline"
 									}
@@ -1455,13 +1455,35 @@ export default function FestivalGreetingPreview() {
 											background:
 												marketingChannel === "whatsapp"
 													? "rgba(255,255,255,0.2)"
-													: "rgba(99,102,241,0.12)",
+													: "rgba(34,197,94,0.12)",
 											color:
-												marketingChannel === "whatsapp" ? "#ffffff" : "#6366f1",
+												marketingChannel === "whatsapp" ? "#ffffff" : "#15803d",
 										}}
 									>
-										IRIS
+										Meta API
 									</span>
+								</Button>
+								<Button
+									variant={marketingChannel === "email" ? "default" : "outline"}
+									className="w-full justify-start"
+									onClick={() => {
+										setMarketingChannel("email");
+										setSelectedClients([]);
+									}}
+								>
+									<Mail className="h-4 w-4 mr-2" />
+									Email
+								</Button>
+								<Button
+									variant={marketingChannel === "both" ? "default" : "outline"}
+									className="w-full justify-start"
+									onClick={() => {
+										setMarketingChannel("both");
+										setSelectedClients([]);
+									}}
+								>
+									<Send className="h-4 w-4 mr-2" />
+									WhatsApp + Email (Both)
 								</Button>
 							</CardContent>
 						</Card>
