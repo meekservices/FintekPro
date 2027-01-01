@@ -4,6 +4,12 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      force_schema_repair:
+        description: 'Force running Cloud Run schema repair job'
+        type: boolean
+        default: false
 
 concurrency:
   group: deploy-main-app
@@ -26,7 +32,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
       - name: Configure Extra 8GB Swap Space
         run: |
@@ -78,13 +84,35 @@ jobs:
       - name: Configure Docker
         run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev
 
-      # 1. Build & Deploy Node.js Backend
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # 1. Build & Deploy Node.js Backend (with BuildKit GHA layer cache)
       - name: Build Node Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.APP_SERVICE }}:${{ github.sha }}
+            ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.APP_SERVICE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Detect Schema Changes
+        id: schema
         run: |
-          docker build -t ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.APP_SERVICE }}:${{ github.sha }} .
-          docker push ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.APP_SERVICE }}:${{ github.sha }}
+          CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "")
+          if printf '%s\n' "$CHANGED" | grep -qE '^(shared/schema|migrations/|server/startup/schema-repairs)'; then
+            echo "Schema/migration files changed — schema repair job will run."
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No schema/migration changes detected — skipping schema repair job."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Run Schema Repair Job
+        if: steps.schema.outputs.needed == 'true' || inputs.force_schema_repair == true
         run: |
           gcloud run jobs deploy ${{ env.SCHEMA_REPAIR_JOB }} \
             --region=${{ env.REGION }} \
@@ -104,140 +132,14 @@ jobs:
 
       - name: Deploy Node Service
         run: |
+          REDIS_SECRET_FLAG=""
+          if gcloud secrets describe REDIS_URL --project="${{ env.PROJECT_ID }}" >/dev/null 2>&1; then
+            REDIS_SECRET_FLAG="REDIS_URL=REDIS_URL:latest,"
+          fi
           VPC_FLAGS="--clear-vpc-connector --vpc-egress=private-ranges-only"
           if gcloud compute networks vpc-access connectors describe fintekpro-vpc-connector --region="${{ env.REGION }}" --project="${{ env.PROJECT_ID }}" >/dev/null 2>&1; then
             VPC_FLAGS="--vpc-connector=fintekpro-vpc-connector --vpc-egress=all-traffic"
           fi
-
-          EXISTING_SECRETS=$(gcloud secrets list --project="${{ env.PROJECT_ID }}" --format="value(name)" 2>/dev/null || true)
-          if [ -z "$EXISTING_SECRETS" ]; then
-            echo "❌ Failed to list Secret Manager secrets in project ${{ env.PROJECT_ID }} — aborting deploy."
-            exit 1
-          fi
-          for REQ_SECRET in DATABASE_URL SESSION_SECRET; do
-            if ! printf '%s\n' "$EXISTING_SECRETS" | grep -qx "$REQ_SECRET"; then
-              echo "❌ Required secret $REQ_SECRET missing from Secret Manager — aborting deploy."
-              exit 1
-            fi
-          done
-
-          REDIS_SECRET_FLAG=""
-          if printf '%s\n' "$EXISTING_SECRETS" | grep -qx "REDIS_URL"; then
-            REDIS_SECRET_FLAG="REDIS_URL=REDIS_URL:latest,"
-          fi
-
-          LIVE_SECRET_NAMES=$(gcloud run services describe "${{ env.APP_SERVICE }}" \
-            --project="${{ env.PROJECT_ID }}" \
-            --region="${{ env.REGION }}" \
-            --format="json(spec.template.spec.containers[0].env)" 2>/dev/null \
-            | python3 -c "import sys,json; data=json.load(sys.stdin) or {}; envs=(((data.get('spec') or {}).get('template') or {}).get('spec') or {}).get('containers',[{}])[0].get('env') or []; print('\n'.join(sorted(e['name'] for e in envs if isinstance(e, dict) and 'valueFrom' in e and 'name' in e)))" || true)
-
-          SECRET_MAPPINGS=$(EXISTING_SECRETS="$EXISTING_SECRETS" LIVE_SECRET_NAMES="$LIVE_SECRET_NAMES" python3 - <<'PY'
-          import os, sys
-
-          existing = {line.strip() for line in os.environ.get("EXISTING_SECRETS", "").splitlines() if line.strip()}
-          live = {line.strip() for line in os.environ.get("LIVE_SECRET_NAMES", "").splitlines() if line.strip()}
-
-          desired = {
-              "REDIS_URL",
-              "READ_DATABASE_URL",
-              "GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON",
-              "GOOGLE_WORKSPACE_DOMAIN",
-              "GOOGLE_WORKSPACE_SENDER_EMAIL",
-              "GOOGLE_WORKSPACE_ADMIN_EMAIL",
-              "GOOGLE_WORKSPACE_SECONDARY_ADMIN_EMAIL",
-              "PRODUCTION_DATABASE_URL",
-              "DATABASE_URL",
-              "SESSION_SECRET",
-              "FIELD_ENCRYPTION_KEY",
-              "ENCRYPTION_MASTER_KEY",
-              "KMS_KEY_ID",
-              "CASHFREE_APP_ID",
-              "CASHFREE_SECRET_KEY",
-              "CASHFREE_ENVIRONMENT",
-              "CASHFREE_PG_APP_ID",
-              "CASHFREE_PG_SECRET_KEY",
-              "CASHFREE_PAYOUTS_APP_ID",
-              "CASHFREE_PAYOUTS_SECRET_KEY",
-              "PHONEPE_MERCHANT_ID",
-              "PHONEPE_SALT_KEY",
-              "PHONEPE_SALT_INDEX",
-              "OPENAI_API_KEY",
-              "GEMINI_API_KEY",
-              "GROQ_API_KEY",
-              "SANDBOX_API_KEY",
-              "SANDBOX_API_SECRET",
-              "SANDBOX_BASE_URL",
-              "TRUTHSCREEN_USERNAME",
-              "TRUTHSCREEN_PASSWORD",
-              "AUTHBRIDGE_API_KEY",
-              "AUTHBRIDGE_CLIENT_ID",
-              "AUTHBRIDGE_CLIENT_SECRET",
-              "TWILIO_ACCOUNT_SID",
-              "TWILIO_AUTH_TOKEN",
-              "TWILIO_PHONE_NUMBER",
-              "TWILIO_PRIMARY_PHONE",
-              "TWILIO_MESSAGING_SERVICE_SID",
-              "TWILIO_VERIFY_SERVICE_SID",
-              "TWILIO_WHATSAPP_NUMBER",
-              "META_WHATSAPP_ACCESS_TOKEN",
-              "META_WHATSAPP_APP_SECRET",
-              "META_WHATSAPP_BUSINESS_NUMBER",
-              "META_WHATSAPP_PHONE_NUMBER_ID",
-              "META_WHATSAPP_VERIFY_TOKEN",
-              "META_WHATSAPP_OTP_TEMPLATE",
-              "META_WHATSAPP_TRANSACTION_TEMPLATE",
-              "META_WHATSAPP_FESTIVAL_TEMPLATE",
-              "PYTHON_SERVICE_URL",
-              "PYTHON_SERVICE_SECRET",
-              "FINNHUB_API_KEY",
-              "ALPHA_VANTAGE_API_KEY",
-              "POLYGON_API_KEY",
-              "FMP_API_KEY",
-              "ZOHO_CLIENT_ID",
-              "ZOHO_CLIENT_SECRET",
-              "ZOHO_REFRESH_TOKEN",
-              "ZOHO_WEBHOOK_SECRET",
-              "COMPLIANCE_SECRET",
-              "CLOUDFLARE_ACCOUNT_ID",
-              "CLOUDFLARE_API_KEY",
-              "CEREBRAS_API_KEY",
-              "INDIAN_API_KEY",
-              "DEFAULT_OBJECT_STORAGE_BUCKET_ID",
-              "IRIS_USERNAME",
-              "IRIS_PASSWORD",
-              "IRIS_TENANT_CODE",
-              "ERROR_ALERT_WEBHOOK",
-              "ZOHO_REDIRECT_URI",
-              "ZOHO_DATACENTER",
-              "EXPLORIUM_API_KEY",
-              "EXPLORIUM_PARTNER_ID",
-              "EXPLORIUM_WEBHOOK_SECRET",
-              "PROBE42_API_KEY",
-              "UPSTOX_ACCESS_TOKEN",
-              "UPSTOX_TOKEN_ISSUED_AT",
-              "ALPACA_TRADING_API_KEY",
-              "ALPACA_TRADING_SECRET_KEY",
-              "TAXLEGAL_BRIDGE_SIGNING_SECRET",
-          }
-
-          candidates = live | desired
-          pruned = sorted(candidates - existing)
-          resolved = sorted((candidates & existing) - {"REDIS_URL"})
-
-          if pruned:
-              print(f"🧹 Pruning missing/retired secrets from Cloud Run spec: {', '.join(pruned)}", file=sys.stderr)
-          print(f"✅ Resolved {len(resolved)} existing Secret Manager refs for Cloud Run.", file=sys.stderr)
-
-          print(",".join(f"{name}={name}:latest" for name in resolved))
-          PY
-          )
-
-          if [ -z "$SECRET_MAPPINGS" ]; then
-            echo "❌ Resolved secret mappings are empty — aborting deploy."
-            exit 1
-          fi
-
           gcloud run deploy ${{ env.APP_SERVICE }} \
             --region=${{ env.REGION }} \
             --image=${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.APP_SERVICE }}:${{ github.sha }} \
@@ -256,7 +158,99 @@ jobs:
             --liveness-probe=initialDelaySeconds=30,periodSeconds=15,timeoutSeconds=5,failureThreshold=3,httpGet.port=8080,httpGet.path=/api/health \
             --allow-unauthenticated \
             --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=3072,DEBUG_SUBDOMAIN=false,CUSTOM_DOMAIN=fintekpro.com,RUN_STARTUP_MIGRATIONS=false,RUN_BACKGROUND_SCHEDULERS=false,PRIVATE_OBJECT_DIR=gs://fintekpro-documents/private,ALLOW_TESTER_BYPASS=false" \
-            --set-secrets="${REDIS_SECRET_FLAG}${SECRET_MAPPINGS}"
+            --set-secrets="\
+              ${REDIS_SECRET_FLAG}\
+              PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,\
+              DATABASE_URL=DATABASE_URL:latest,\
+              READ_DATABASE_URL=READ_DATABASE_URL:latest,\
+              SESSION_SECRET=SESSION_SECRET:latest,\
+              FIELD_ENCRYPTION_KEY=FIELD_ENCRYPTION_KEY:latest,\
+              ENCRYPTION_MASTER_KEY=ENCRYPTION_MASTER_KEY:latest,\
+              KMS_KEY_ID=KMS_KEY_ID:latest,\
+              COMPLIANCE_SECRET=COMPLIANCE_SECRET:latest,\
+              GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON=GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON:latest,\
+              GOOGLE_WORKSPACE_DOMAIN=GOOGLE_WORKSPACE_DOMAIN:latest,\
+              GOOGLE_WORKSPACE_SENDER_EMAIL=GOOGLE_WORKSPACE_SENDER_EMAIL:latest,\
+              GOOGLE_WORKSPACE_ADMIN_EMAIL=GOOGLE_WORKSPACE_ADMIN_EMAIL:latest,\
+              GOOGLE_WORKSPACE_SECONDARY_ADMIN_EMAIL=GOOGLE_WORKSPACE_SECONDARY_ADMIN_EMAIL:latest,\
+              CASHFREE_APP_ID=CASHFREE_APP_ID:latest,\
+              CASHFREE_SECRET_KEY=CASHFREE_SECRET_KEY:latest,\
+              CASHFREE_ENVIRONMENT=CASHFREE_ENVIRONMENT:latest,\
+              CASHFREE_PG_APP_ID=CASHFREE_PG_APP_ID:latest,\
+              CASHFREE_PG_SECRET_KEY=CASHFREE_PG_SECRET_KEY:latest,\
+              CASHFREE_PAYOUTS_APP_ID=CASHFREE_PAYOUTS_APP_ID:latest,\
+              CASHFREE_PAYOUTS_SECRET_KEY=CASHFREE_PAYOUTS_SECRET_KEY:latest,\
+              PHONEPE_MERCHANT_ID=PHONEPE_MERCHANT_ID:latest,\
+              PHONEPE_SALT_KEY=PHONEPE_SALT_KEY:latest,\
+              PHONEPE_SALT_INDEX=PHONEPE_SALT_INDEX:latest,\
+              OPENAI_API_KEY=OPENAI_API_KEY:latest,\
+              GEMINI_API_KEY=GEMINI_API_KEY:latest,\
+              GROQ_API_KEY=GROQ_API_KEY:latest,\
+              CEREBRAS_API_KEY=CEREBRAS_API_KEY:latest,\
+              MISTRAL_API_KEY=MISTRAL_API_KEY:latest,\
+              NVIDIA_API_KEY=NVIDIA_API_KEY:latest,\
+              SAMBANOVA_API_KEY=SAMBANOVA_API_KEY:latest,\
+              SANDBOX_API_KEY=SANDBOX_API_KEY:latest,\
+              SANDBOX_API_SECRET=SANDBOX_API_SECRET:latest,\
+              SANDBOX_BASE_URL=SANDBOX_BASE_URL:latest,\
+              TRUTHSCREEN_USERNAME=TRUTHSCREEN_USERNAME:latest,\
+              TRUTHSCREEN_PASSWORD=TRUTHSCREEN_PASSWORD:latest,\
+              AUTHBRIDGE_API_KEY=AUTHBRIDGE_API_KEY:latest,\
+              AUTHBRIDGE_CLIENT_ID=AUTHBRIDGE_CLIENT_ID:latest,\
+              AUTHBRIDGE_CLIENT_SECRET=AUTHBRIDGE_CLIENT_SECRET:latest,\
+              TWILIO_ACCOUNT_SID=TWILIO_ACCOUNT_SID:latest,\
+              TWILIO_AUTH_TOKEN=TWILIO_AUTH_TOKEN:latest,\
+              TWILIO_PHONE_NUMBER=TWILIO_PHONE_NUMBER:latest,\
+              TWILIO_PRIMARY_PHONE=TWILIO_PRIMARY_PHONE:latest,\
+              TWILIO_MESSAGING_SERVICE_SID=TWILIO_MESSAGING_SERVICE_SID:latest,\
+              TWILIO_VERIFY_SERVICE_SID=TWILIO_VERIFY_SERVICE_SID:latest,\
+              TWILIO_WHATSAPP_NUMBER=TWILIO_WHATSAPP_NUMBER:latest,\
+              FAST2SMS_API_KEY=FAST2SMS_API_KEY:latest,\
+              META_WHATSAPP_ACCESS_TOKEN=META_WHATSAPP_ACCESS_TOKEN:latest,\
+              META_WHATSAPP_APP_SECRET=META_WHATSAPP_APP_SECRET:latest,\
+              META_WHATSAPP_BUSINESS_NUMBER=META_WHATSAPP_BUSINESS_NUMBER:latest,\
+              META_WHATSAPP_PHONE_NUMBER_ID=META_WHATSAPP_PHONE_NUMBER_ID:latest,\
+              META_WHATSAPP_VERIFY_TOKEN=META_WHATSAPP_VERIFY_TOKEN:latest,\
+              META_WHATSAPP_OTP_TEMPLATE=META_WHATSAPP_OTP_TEMPLATE:latest,\
+              META_WHATSAPP_TRANSACTION_TEMPLATE=META_WHATSAPP_TRANSACTION_TEMPLATE:latest,\
+              META_WHATSAPP_FESTIVAL_TEMPLATE=META_WHATSAPP_FESTIVAL_TEMPLATE:latest,\
+              PYTHON_SERVICE_URL=PYTHON_SERVICE_URL:latest,\
+              PYTHON_SERVICE_SECRET=PYTHON_SERVICE_SECRET:latest,\
+              FINNHUB_API_KEY=FINNHUB_API_KEY:latest,\
+              ALPHA_VANTAGE_API_KEY=ALPHA_VANTAGE_API_KEY:latest,\
+              POLYGON_API_KEY=POLYGON_API_KEY:latest,\
+              FMP_API_KEY=FMP_API_KEY:latest,\
+              INDIAN_API_KEY=INDIAN_API_KEY:latest,\
+              ZOHO_CLIENT_ID=ZOHO_CLIENT_ID:latest,\
+              ZOHO_CLIENT_SECRET=ZOHO_CLIENT_SECRET:latest,\
+              ZOHO_REFRESH_TOKEN=ZOHO_REFRESH_TOKEN:latest,\
+              ZOHO_WEBHOOK_SECRET=ZOHO_WEBHOOK_SECRET:latest,\
+              ZOHO_REDIRECT_URI=ZOHO_REDIRECT_URI:latest,\
+              ZOHO_DATACENTER=ZOHO_DATACENTER:latest,\
+              CLOUDFLARE_ACCOUNT_ID=CLOUDFLARE_ACCOUNT_ID:latest,\
+              CLOUDFLARE_API_KEY=CLOUDFLARE_API_KEY:latest,\
+              DEFAULT_OBJECT_STORAGE_BUCKET_ID=DEFAULT_OBJECT_STORAGE_BUCKET_ID:latest,\
+              ERROR_ALERT_WEBHOOK=ERROR_ALERT_WEBHOOK:latest,\
+              IRIS_USERNAME=IRIS_USERNAME:latest,\
+              IRIS_PASSWORD=IRIS_PASSWORD:latest,\
+              IRIS_TENANT_CODE=IRIS_TENANT_CODE:latest,\
+              EXPLORIUM_API_KEY=EXPLORIUM_API_KEY:latest,\
+              EXPLORIUM_PARTNER_ID=EXPLORIUM_PARTNER_ID:latest,\
+              EXPLORIUM_WEBHOOK_SECRET=EXPLORIUM_WEBHOOK_SECRET:latest,\
+              PROBE42_API_KEY=PROBE42_API_KEY:latest,\
+              UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,\
+              UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest,\
+              ALPACA_TRADING_API_KEY=ALPACA_TRADING_API_KEY:latest,\
+              ALPACA_TRADING_SECRET_KEY=ALPACA_TRADING_SECRET_KEY:latest,\
+              ANGEL_API_KEY=ANGEL_API_KEY:latest,\
+              ANGEL_CLIENT_CODE=ANGEL_CLIENT_CODE:latest,\
+              ANGEL_PIN=ANGEL_PIN:latest,\
+              ANGEL_TOTP_SECRET=ANGEL_TOTP_SECRET:latest,\
+              LINKEDIN_CLIENT_ID=LINKEDIN_CLIENT_ID:latest,\
+              LINKEDIN_CLIENT_SECRET=LINKEDIN_CLIENT_SECRET:latest,\
+              GURUKUL_PUBLISHER_API_KEY=GURUKUL_PUBLISHER_API_KEY:latest,\
+              UPRANK_COUPON_SIGNING_SECRET=UPRANK_COUPON_SIGNING_SECRET:latest,\
+              TAXLEGAL_BRIDGE_SIGNING_SECRET=TAXLEGAL_BRIDGE_SIGNING_SECRET:latest"
 
       # 2. Deploy Firebase Hosting strictly AFTER schema migrations and Cloud Run backend succeed
       #    (Python service is deployed independently by deploy-python.yml to prevent secret/revision races)
