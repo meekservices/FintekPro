@@ -381,21 +381,41 @@ export function registerAdminPanelPart5Sub1Routes(app: Express): void {
 		}
 	});
 
-	// Get clients for a specific agent
-	app.get("/api/agent/:agentId/clients", requireAgent, async (req, res) => {
-		try {
-			const { agentId } = req.params;
-			if (!canAccessTargetUser(req.user, agentId)) {
-				return res.status(403).json({ error: "Access denied" });
-			}
-			const clientRelationships = await storage.getClientsForAgent(agentId);
+	// Reserved static path segments that have dedicated downstream /api/agent/<segment>/clients routes
+	const RESERVED_AGENT_CLIENT_SEGMENTS = new Set([
+		"marketing",
+		"treasury",
+		"portal",
+		"wealth",
+		"crm",
+		"dashboard",
+	]);
 
-			res.json(clientRelationships);
-		} catch (error) {
-			console.error("Error fetching clients for agent:", error);
-			res.status(500).json({ error: "Failed to fetch clients" });
-		}
-	});
+	// Get clients for a specific agent
+	app.get(
+		"/api/agent/:agentId/clients",
+		(req, _res, next) => {
+			if (RESERVED_AGENT_CLIENT_SEGMENTS.has(req.params.agentId.toLowerCase())) {
+				return next("route");
+			}
+			return next();
+		},
+		requireAgent,
+		async (req, res) => {
+			try {
+				const { agentId } = req.params;
+				if (!canAccessTargetUser(req.user, agentId)) {
+					return res.status(403).json({ error: "Access denied" });
+				}
+				const clientRelationships = await storage.getClientsForAgent(agentId);
+
+				res.json(clientRelationships);
+			} catch (error) {
+				console.error("Error fetching clients for agent:", error);
+				res.status(500).json({ error: "Failed to fetch clients" });
+			}
+		},
+	);
 
 	// Automatically populate EUIN/ARN for API calls (utility endpoint)
 	app.get("/api/client/:clientId/euin-arn", requireAuth, async (req, res) => {

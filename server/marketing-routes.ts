@@ -3062,12 +3062,24 @@ export function registerMarketingRoutes(app: Express) {
 						.where(eq(prospectProposals.agentId, agentId))
 						.limit(500),
 					db
-						.select()
+						.select({
+							id: prospectLeads.id,
+							companyName: prospectLeads.companyName,
+							primaryEmail: prospectLeads.primaryEmail,
+							primaryMobile: prospectLeads.primaryMobile,
+							status: prospectLeads.status,
+						})
 						.from(prospectLeads)
 						.where(eq(prospectLeads.assignedTo, agentId))
 						.limit(500),
 					db
-						.select()
+						.select({
+							id: prospectClients.id,
+							name: prospectClients.name,
+							email: prospectClients.email,
+							mobile: prospectClients.mobile,
+							state: prospectClients.state,
+						})
 						.from(prospectClients)
 						.where(eq(prospectClients.agentId, agentId))
 						.limit(500),
@@ -3174,7 +3186,7 @@ export function registerMarketingRoutes(app: Express) {
 
 	/**
 	 * Send festival greetings to selected clients (agent)
-	 * Integrates with Zoho Campaigns for email delivery
+	 * Dispatches via Meta Cloud API WhatsApp and/or Workspace Email delivery
 	 */
 	/**
 	 * POST /api/agent/marketing/upload-greeting-image
@@ -3245,7 +3257,14 @@ export function registerMarketingRoutes(app: Express) {
 				const { festivalId, clientIds, channel, customMessage, imageUrl } =
 					req.body;
 
-				if (!festivalId || !clientIds?.length) {
+				const validClientIds: string[] = Array.isArray(clientIds)
+					? clientIds.filter(
+							(id): id is string =>
+								typeof id === "string" && id.trim().length > 0,
+						)
+					: [];
+
+				if (!festivalId || validClientIds.length === 0) {
 					return apiResponse.badRequest(
 						res,
 						"Festival ID and client IDs are required",
@@ -3270,15 +3289,25 @@ export function registerMarketingRoutes(app: Express) {
 							marketingConsent: users.marketingConsent,
 						})
 						.from(users)
-						.where(sql`${users.id} = ANY(${clientIds})`),
+						.where(inArray(users.id, validClientIds)),
 					db
-						.select()
+						.select({
+							id: prospectLeads.id,
+							companyName: prospectLeads.companyName,
+							primaryEmail: prospectLeads.primaryEmail,
+							primaryMobile: prospectLeads.primaryMobile,
+						})
 						.from(prospectLeads)
-						.where(sql`${prospectLeads.id} = ANY(${clientIds})`),
+						.where(inArray(prospectLeads.id, validClientIds)),
 					db
-						.select()
+						.select({
+							id: prospectClients.id,
+							name: prospectClients.name,
+							email: prospectClients.email,
+							mobile: prospectClients.mobile,
+						})
 						.from(prospectClients)
-						.where(sql`${prospectClients.id} = ANY(${clientIds})`),
+						.where(inArray(prospectClients.id, validClientIds)),
 					db
 						.select({
 							id: agentLeads.id,
@@ -3287,7 +3316,7 @@ export function registerMarketingRoutes(app: Express) {
 							phone: agentLeads.phone,
 						})
 						.from(agentLeads)
-						.where(sql`${agentLeads.id} = ANY(${clientIds})`),
+						.where(inArray(agentLeads.id, validClientIds)),
 					db
 						.select({
 							id: prospectProposals.id,
@@ -3296,7 +3325,7 @@ export function registerMarketingRoutes(app: Express) {
 							prospectMobile: prospectProposals.prospectMobile,
 						})
 						.from(prospectProposals)
-						.where(sql`${prospectProposals.id} = ANY(${clientIds})`),
+						.where(inArray(prospectProposals.id, validClientIds)),
 				]);
 
 				// Normalize to a common shape (respecting explicit marketing opt-outs on registered users)
@@ -3359,7 +3388,10 @@ export function registerMarketingRoutes(app: Express) {
 				const zohoCampaignKey: string | null = null;
 
 				const [agent] = await db
-					.select()
+					.select({
+						firstName: users.firstName,
+						lastName: users.lastName,
+					})
 					.from(users)
 					.where(eq(users.id, req.user.id))
 					.limit(1);
