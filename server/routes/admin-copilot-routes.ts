@@ -103,6 +103,7 @@ import {
 	rollbackGurukulExecutiveSopAmendment,
 	rollbackSopAmendment,
 	runCboAudienceEvolutionCycle,
+	triggerFederatedGurukulB2bCampaignBatch,
 	triggerGurukulExecutiveSopEvolution,
 	updateFederatedGurukulCommercialPolicy,
 } from "../services/executive-sop-governance-service";
@@ -2191,6 +2192,44 @@ adminCopilotRouter.post("/desks/cbo/gurukul-coupons/issue", async (req: Request,
 		res.json(successResponse(issued));
 	} catch (err: any) {
 		res.status(500).json(errorResponse(err.message, "GURUKUL_COUPON_MINT_ERROR"));
+	}
+});
+
+/**
+ * POST /desks/cbo/gurukul-b2b/campaign-batch
+ * Zero-PII federated trigger dispatching a bounded CBSE principal outreach batch inside gurukul-app.
+ */
+adminCopilotRouter.post("/desks/cbo/gurukul-b2b/campaign-batch", async (req: Request, res: Response) => {
+	try {
+		const schema = z.object({
+			regionFilter: z.enum(["all", "odisha_only", "metro_only"]).optional().default("odisha_only"),
+			batchSize: z.number().int().min(1).max(10).optional().default(5),
+			couponCode: z.enum(["TEACHER20", "GURUKUL15"]).optional().default("TEACHER20"),
+			dryRun: z.boolean().optional().default(true),
+		});
+		const parsed = schema.safeParse(req.body ?? {});
+		if (!parsed.success) {
+			return res
+				.status(400)
+				.json(errorResponse(parsed.error.issues.map((i) => i.message).join("; "), "VALIDATION_ERROR"));
+		}
+		const user = (req as any).user;
+		const idempotencyKey =
+			typeof req.header("Idempotency-Key") === "string"
+				? req.header("Idempotency-Key")
+				: undefined;
+		const result = await triggerFederatedGurukulB2bCampaignBatch(
+			{ ...parsed.data, idempotencyKey },
+			user?.id || "clara-cbo-executive",
+		);
+		if (!result.ok) {
+			return res
+				.status(502)
+				.json(errorResponse(result.reason || "B2B campaign trigger failed", "GURUKUL_B2B_CAMPAIGN_FAILED"));
+		}
+		res.json(successResponse(result.data));
+	} catch (err: any) {
+		res.status(500).json(errorResponse(err.message, "GURUKUL_B2B_CAMPAIGN_ERROR"));
 	}
 });
 

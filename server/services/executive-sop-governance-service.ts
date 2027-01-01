@@ -37,6 +37,7 @@ export interface GurukulFederatedTelemetry {
 	health: {
 		dbStatus: string;
 		aiMode: string;
+		workspaceMailMode?: string;
 		paymentGateways?: {
 			cashfree?: boolean | { configured?: boolean; environment?: string };
 			phonepe?: boolean | { configured?: boolean; environment?: string };
@@ -99,6 +100,15 @@ export interface GurukulFederatedTelemetry {
 		paidCampuses: number;
 		totalEnrolledSeats: number;
 		estimatedPilotArrPipelineInr: number;
+		leadPipeline?: {
+			totalLeads: number;
+			odishaLeads: number;
+			invitedLeads: number;
+			pilotActiveLeads: number;
+			paidAnnualLeads: number;
+			optedOutLeads: number;
+			totalEstimatedSeats: number;
+		};
 	};
 	acceptability: {
 		engine_version: string;
@@ -580,6 +590,98 @@ export async function updateFederatedGurukulCommercialPolicy(
 	} finally {
 		clearTimeout(timer);
 	}
+}
+
+/**
+ * Purpose: Trigger a zero-PII B2B CBSE principal outreach batch inside `gurukul-app` from FintekPro's Clara-CBO Executive Desk without crossing any PII boundary.
+ * Inputs: `{ regionFilter?, batchSize?, couponCode?, dryRun?, idempotencyKey? }`, `actorId` string.
+ * Outputs: `{ ok, data?, reason? }` containing only aggregate counts, quoted ARR, and statutory public CBSE affiliation codes.
+ * Edge cases: Fails closed if `GURUKUL_PUBLISHER_API_KEY` is missing; retries transient 5xx/network errors once; defaults `dryRun` to `true`.
+ */
+export async function triggerFederatedGurukulB2bCampaignBatch(
+	params: {
+		regionFilter?: "all" | "odisha_only" | "metro_only";
+		batchSize?: number;
+		couponCode?: "TEACHER20" | "GURUKUL15";
+		dryRun?: boolean;
+		idempotencyKey?: string;
+	},
+	actorId = "clara-cbo-executive",
+): Promise<{ ok: boolean; data?: Record<string, unknown>; reason?: string }> {
+	const apiKey = process.env.GURUKUL_PUBLISHER_API_KEY?.trim();
+	if (!apiKey) {
+		return {
+			ok: false,
+			reason: "GURUKUL_PUBLISHER_API_KEY is not configured in FintekPro environment.",
+		};
+	}
+	const endpoint = `${getGurukulApiBaseUrl()}/api/gurukul/schools/leads/campaign-batch`;
+	const payload = {
+		regionFilter: params.regionFilter ?? "odisha_only",
+		batchSize: Math.max(1, Math.min(10, Math.floor(params.batchSize ?? 5))),
+		couponCode: params.couponCode ?? "TEACHER20",
+		dryRun: params.dryRun !== false,
+	};
+	const headers: Record<string, string> = {
+		"Content-Type": "application/json",
+		"X-Gurukul-Publisher-Key": apiKey,
+	};
+	if (params.idempotencyKey?.trim()) {
+		headers["Idempotency-Key"] = params.idempotencyKey.trim();
+	}
+
+	let lastErr = "Failed to reach Gurukul B2B campaign endpoint";
+	for (let attempt = 1; attempt <= 2; attempt++) {
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), 15000);
+		try {
+			const res = await fetch(endpoint, {
+				method: "POST",
+				headers,
+				body: JSON.stringify(payload),
+				signal: controller.signal,
+			});
+			const json = (await res.json().catch(() => ({}))) as {
+				success?: boolean;
+				data?: Record<string, unknown>;
+				error?: { message?: string };
+			};
+			if (res.ok && json.success && json.data) {
+				try {
+					await db.insert(aiAuditLogs).values({
+						agentType: "clara_cbo_agent",
+						agentAction: payload.dryRun
+							? "gurukul_b2b_campaign_previewed"
+							: "gurukul_b2b_campaign_dispatched",
+						userId: actorId,
+						entityType: "gurukul_b2b_campaign",
+						entityId: payload.regionFilter,
+						inputContext: payload,
+						outputSummary: `Processed ${String(json.data.processedCount ?? 0)} CBSE leads (dryRun=${String(payload.dryRun)}, emailsSent=${String(json.data.emailSentCount ?? 0)}).`,
+						approvalStatus: "approved",
+						confidenceScore: 1.0,
+						modelVersion: String(json.data.engine_version ?? AQS_ENGINE_VERSION),
+						status: "success",
+					});
+				} catch {
+					// Non-fatal audit log write
+				}
+				return { ok: true, data: json.data };
+			}
+			lastErr = json.error?.message || `Gurukul campaign batch returned HTTP ${res.status}`;
+			if (res.status < 500 || attempt === 2) {
+				return { ok: false, reason: lastErr };
+			}
+		} catch (err) {
+			lastErr = err instanceof Error ? err.message : lastErr;
+			if (attempt === 2) {
+				return { ok: false, reason: lastErr };
+			}
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+	return { ok: false, reason: lastErr };
 }
 
 /**

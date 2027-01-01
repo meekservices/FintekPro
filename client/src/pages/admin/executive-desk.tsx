@@ -1266,6 +1266,16 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 	const [gurCouponDays, setGurCouponDays] = useState(30);
 	const [gurCouponPartner, setGurCouponPartner] = useState("MFD / School Partner");
 	const [mintedGurCoupon, setMintedGurCoupon] = useState<{ couponCode: string; discountPct: number; expiresOn: string } | null>(null);
+	const [gurB2bRegion, setGurB2bRegion] = useState<"odisha_only" | "all" | "metro_only">("odisha_only");
+	const [gurB2bBatchSize, setGurB2bBatchSize] = useState<number>(5);
+	const [gurB2bPromo, setGurB2bPromo] = useState<"TEACHER20" | "GURUKUL15">("TEACHER20");
+	const [gurB2bLastResult, setGurB2bLastResult] = useState<{
+		dryRun: boolean;
+		processedCount: number;
+		emailSentCount: number;
+		totalQuotedArrInclGstInr: number;
+		dispatchedAffiliationCodes: string[];
+	} | null>(null);
 
 	const updateGurukulCommercialMutation = useMutation({
 		mutationFn: async () => {
@@ -1336,6 +1346,36 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 		},
 		onError: (err: any) => {
 			toast({ title: "Coupon Mint Failed", description: err.message, variant: "destructive" });
+		},
+	});
+
+	const gurB2bCampaignMutation = useMutation({
+		mutationFn: async (dryRun: boolean) => {
+			const res = await apiRequest("POST", "/api/admin/copilot/desks/cbo/gurukul-b2b/campaign-batch", {
+				regionFilter: gurB2bRegion,
+				batchSize: gurB2bBatchSize,
+				couponCode: gurB2bPromo,
+				dryRun,
+			});
+			return res.json();
+		},
+		onSuccess: (res) => {
+			const d = res?.data;
+			if (d) {
+				setGurB2bLastResult(d);
+				toast({
+					title: d.dryRun
+						? `Previewed ${d.processedCount} CBSE Schools`
+						: `Dispatched ${d.processedCount} Principal Invites`,
+					description: d.dryRun
+						? `Zero emails sent · Est. ARR ₹${Number(d.totalQuotedArrInclGstInr || 0).toLocaleString("en-IN")}.`
+						: `Emails sent: ${d.emailSentCount} · Zero-PII bridge synced.`,
+				});
+			}
+			refetchDualSop();
+		},
+		onError: (err: any) => {
+			toast({ title: "B2B Campaign Failed", description: err.message, variant: "destructive" });
 		},
 	});
 
@@ -2374,10 +2414,16 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 								{dualSop.gurukul.reachable && dualSop.gurukul.b2bSchools && (
 									<div className="text-[11px] font-mono text-muted-foreground">
 										B2B Campuses: {dualSop.gurukul.b2bSchools.totalSchools} ({dualSop.gurukul.b2bSchools.paidCampuses} paid, {dualSop.gurukul.b2bSchools.pilotsExpiringSoon} expiring) · Est. Pilot ARR: ₹{dualSop.gurukul.b2bSchools.estimatedPilotArrPipelineInr.toLocaleString("en-IN")}
+										{dualSop.gurukul.b2bSchools.leadPipeline ? (
+											<span>
+												{" "}
+												· CBSE Leads: <strong className="text-foreground">{dualSop.gurukul.b2bSchools.leadPipeline.totalLeads}</strong> ({dualSop.gurukul.b2bSchools.leadPipeline.odishaLeads} Odisha, {dualSop.gurukul.b2bSchools.leadPipeline.invitedLeads} invited)
+											</span>
+										) : null}
 									</div>
 								)}
 								<div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-mono">
-									DPDP Child Safety: {dualSop.gurukul.dpdpChildSafety.complianceScorePct}% · Zero Child PII · {dualSop.gurukul.dpdpChildSafety.madeForKidsVideos} Kids Videos
+									DPDP Child Safety: {dualSop.gurukul.dpdpChildSafety.complianceScorePct}% · Zero Child PII · Mail: {dualSop.gurukul.health?.workspaceMailMode || "admin_default"}
 								</div>
 								{dualSop.gurukul.reachable && dualSop.gurukul.revenue?.gatewayBreakdown && (
 									<div className="text-[10px] text-muted-foreground font-mono">
@@ -2578,6 +2624,80 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 											</Button>
 										</div>
 									)}
+								</div>
+
+								{/* Row 4: Zero-PII B2B CBSE Principal Campaign Batch Trigger */}
+								<div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-2">
+									<span className="w-28 text-[11px] font-semibold text-muted-foreground">B2B Outreach:</span>
+									<select
+										aria-label="CBSE Principal Region Filter"
+										value={gurB2bRegion}
+										onChange={(e) => setGurB2bRegion(e.target.value as typeof gurB2bRegion)}
+										className="h-7 rounded border border-border bg-background px-2 text-[11px] font-mono"
+									>
+										<option value="odisha_only">Odisha Priority</option>
+										<option value="all">All India (Odisha First)</option>
+										<option value="metro_only">Metro Tier-1</option>
+									</select>
+									<select
+										aria-label="CBSE Principal Batch Size"
+										value={gurB2bBatchSize}
+										onChange={(e) => setGurB2bBatchSize(Number(e.target.value))}
+										className="h-7 rounded border border-border bg-background px-2 text-[11px] font-mono"
+									>
+										{[3, 5, 10].map((n) => (
+											<option key={n} value={n}>
+												{n} schools
+											</option>
+										))}
+									</select>
+									<select
+										aria-label="CBSE Principal Outreach Promo"
+										value={gurB2bPromo}
+										onChange={(e) => setGurB2bPromo(e.target.value as typeof gurB2bPromo)}
+										className="h-7 rounded border border-border bg-background px-2 text-[11px] font-mono"
+									>
+										<option value="TEACHER20">TEACHER20</option>
+										<option value="GURUKUL15">GURUKUL15</option>
+									</select>
+									<Button
+										size="sm"
+										variant="outline"
+										className="h-7 text-[11px]"
+										disabled={gurB2bCampaignMutation.isPending}
+										onClick={() => gurB2bCampaignMutation.mutate(true)}
+									>
+										Preview Batch
+									</Button>
+									<Button
+										size="sm"
+										className="h-7 text-[11px] bg-slate-900 text-amber-300 hover:bg-slate-800"
+										disabled={gurB2bCampaignMutation.isPending}
+										onClick={() => {
+											if (
+												window.confirm(
+													`Dispatch live pilot invitations to up to ${gurB2bBatchSize} eligible CBSE principals (${gurB2bRegion}) using ${gurB2bPromo}? PII stays strictly inside gurukul.fintekpro.com.`,
+												)
+											) {
+												gurB2bCampaignMutation.mutate(false);
+											}
+										}}
+									>
+										Send Batch
+									</Button>
+									{gurB2bLastResult && (
+										<span className="rounded bg-indigo-500/10 px-2 py-1 font-mono text-[10px] text-indigo-800 dark:text-indigo-300">
+											{gurB2bLastResult.dryRun ? "PREVIEW" : "SENT"}: {gurB2bLastResult.processedCount} schools · ₹{Number(gurB2bLastResult.totalQuotedArrInclGstInr || 0).toLocaleString("en-IN")} ARR ({gurB2bLastResult.dispatchedAffiliationCodes.join(", ")})
+										</span>
+									)}
+									<a
+										href="https://gurukul.fintekpro.com/admin"
+										target="_blank"
+										rel="noopener noreferrer"
+										className="inline-flex h-7 items-center rounded border border-slate-500/40 px-2.5 text-[11px] font-semibold text-foreground hover:bg-muted"
+									>
+										Open Gurukul B2B Admin ↗
+									</a>
 								</div>
 							</div>
 						)}

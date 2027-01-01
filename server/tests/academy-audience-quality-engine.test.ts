@@ -11,6 +11,7 @@ import {
 import {
 	isFederatedGatewayConfigured,
 	issueFederatedGurukulReferralCoupon,
+	triggerFederatedGurukulB2bCampaignBatch,
 } from "../services/executive-sop-governance-service";
 
 test("AQS engine: deterministic scoring across winner, optimize, and pivot videos", () => {
@@ -244,5 +245,21 @@ test("Federated Gurukul GRKREF coupon minter matches domain-separated HMAC forma
 		else process.env.GURUKUL_PUBLISHER_API_KEY = prevPub;
 		if (prevExplicit === undefined) delete process.env.GURUKUL_COUPON_SIGNING_SECRET;
 		else process.env.GURUKUL_COUPON_SIGNING_SECRET = prevExplicit;
+	}
+});
+
+test("Federated Gurukul B2B campaign trigger fails closed when publisher key is missing", async () => {
+	const prevPub = process.env.GURUKUL_PUBLISHER_API_KEY;
+	delete process.env.GURUKUL_PUBLISHER_API_KEY;
+	try {
+		const res = await triggerFederatedGurukulB2bCampaignBatch(
+			{ regionFilter: "odisha_only", batchSize: 5, couponCode: "TEACHER20", dryRun: true },
+			"test-actor",
+		);
+		assert.equal(res.ok, false);
+		assert.match(res.reason || "", /GURUKUL_PUBLISHER_API_KEY/);
+	} finally {
+		if (prevPub === undefined) delete process.env.GURUKUL_PUBLISHER_API_KEY;
+		else process.env.GURUKUL_PUBLISHER_API_KEY = prevPub;
 	}
 });
