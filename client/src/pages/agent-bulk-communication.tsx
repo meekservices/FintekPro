@@ -1975,12 +1975,12 @@ export default function AgentBulkCommunication() {
 													<div className="text-center">
 														<Eye className="h-4 w-4 mx-auto mb-1 text-blue-400" />
 														<p className="text-lg font-semibold text-foreground">
-															{campaign.readCount}
+															{campaign.readCount ?? 0}
 															<span className="text-xs text-muted-foreground ml-1">
 																(
 																{campaign.deliveredCount > 0
 																	? (
-																			(campaign.readCount /
+																			((campaign.readCount ?? 0) /
 																				campaign.deliveredCount) *
 																			100
 																		).toFixed(1)

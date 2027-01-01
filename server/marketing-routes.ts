@@ -7,6 +7,8 @@ import {
 	marketingCampaigns,
 	campaignRecipients,
 	prospectClients,
+	prospectProposals,
+	agentLeads,
 	clientAgentRelationships,
 	leadActivities,
 	clientIntelligence,
@@ -3011,37 +3013,65 @@ export function registerMarketingRoutes(app: Express) {
 
 				const agentId = req.user.id;
 
-				// 1. Registered clients linked via users.agentId or clientAgentRelationships
-				const [directClients, relationshipRows, assignedLeads, ownProspects] =
-					await Promise.all([
-						db
-							.select({
-								id: users.id,
-								firstName: users.firstName,
-								lastName: users.lastName,
-								email: users.email,
-								mobile: users.mobile,
-								marketingConsent: users.marketingConsent,
-							})
-							.from(users)
-							.where(eq(users.agentId, agentId))
-							.limit(500),
-						db
-							.select({ clientId: clientAgentRelationships.clientId })
-							.from(clientAgentRelationships)
-							.where(eq(clientAgentRelationships.agentId, agentId))
-							.limit(500),
-						db
-							.select()
-							.from(prospectLeads)
-							.where(eq(prospectLeads.assignedTo, agentId))
-							.limit(200),
-						db
-							.select()
-							.from(prospectClients)
-							.where(eq(prospectClients.agentId, agentId))
-							.limit(200),
-					]);
+				// 1. Registered clients + ALL lead/prospect tables backing Partner Portal
+				const [
+					directClients,
+					relationshipRows,
+					standardLeads,
+					proposalRows,
+					assignedLeads,
+					ownProspects,
+				] = await Promise.all([
+					db
+						.select({
+							id: users.id,
+							firstName: users.firstName,
+							lastName: users.lastName,
+							email: users.email,
+							mobile: users.mobile,
+							marketingConsent: users.marketingConsent,
+						})
+						.from(users)
+						.where(eq(users.agentId, agentId))
+						.limit(500),
+					db
+						.select({ clientId: clientAgentRelationships.clientId })
+						.from(clientAgentRelationships)
+						.where(eq(clientAgentRelationships.agentId, agentId))
+						.limit(500),
+					db
+						.select({
+							id: agentLeads.id,
+							name: agentLeads.name,
+							email: agentLeads.email,
+							phone: agentLeads.phone,
+							stage: agentLeads.stage,
+						})
+						.from(agentLeads)
+						.where(eq(agentLeads.agentId, agentId))
+						.limit(500),
+					db
+						.select({
+							id: prospectProposals.id,
+							prospectName: prospectProposals.prospectName,
+							prospectEmail: prospectProposals.prospectEmail,
+							prospectMobile: prospectProposals.prospectMobile,
+							status: prospectProposals.status,
+						})
+						.from(prospectProposals)
+						.where(eq(prospectProposals.agentId, agentId))
+						.limit(500),
+					db
+						.select()
+						.from(prospectLeads)
+						.where(eq(prospectLeads.assignedTo, agentId))
+						.limit(500),
+					db
+						.select()
+						.from(prospectClients)
+						.where(eq(prospectClients.agentId, agentId))
+						.limit(500),
+				]);
 
 				const relClientIds = Array.from(
 					new Set(relationshipRows.map((r) => r.clientId).filter(Boolean)),
@@ -3094,6 +3124,22 @@ export function registerMarketingRoutes(app: Express) {
 						email: p.email || null,
 						phone: p.mobile || null,
 						status: p.state || "prospect",
+						source: "prospect" as const,
+					})),
+					...standardLeads.map((l) => ({
+						id: l.id,
+						name: l.name || "",
+						email: l.email || null,
+						phone: l.phone || null,
+						status: l.stage || "prospect",
+						source: "prospect" as const,
+					})),
+					...proposalRows.map((p) => ({
+						id: p.id,
+						name: p.prospectName || "",
+						email: p.prospectEmail || null,
+						phone: p.prospectMobile || null,
+						status: p.status || "prospect",
 						source: "prospect" as const,
 					})),
 				];
@@ -3206,8 +3252,14 @@ export function registerMarketingRoutes(app: Express) {
 					);
 				}
 
-				// Fetch from all three tables — registered clients, assigned leads, and agent's own prospects
-				const [userRows, leadsRows, prospectsRows] = await Promise.all([
+				// Fetch from all Partner Portal contact tables — registered clients, assigned leads, prospects, agent leads, proposals
+				const [
+					userRows,
+					leadsRows,
+					prospectsRows,
+					agentLeadRows,
+					proposalRows,
+				] = await Promise.all([
 					db
 						.select({
 							id: users.id,
@@ -3227,6 +3279,24 @@ export function registerMarketingRoutes(app: Express) {
 						.select()
 						.from(prospectClients)
 						.where(sql`${prospectClients.id} = ANY(${clientIds})`),
+					db
+						.select({
+							id: agentLeads.id,
+							name: agentLeads.name,
+							email: agentLeads.email,
+							phone: agentLeads.phone,
+						})
+						.from(agentLeads)
+						.where(sql`${agentLeads.id} = ANY(${clientIds})`),
+					db
+						.select({
+							id: prospectProposals.id,
+							prospectName: prospectProposals.prospectName,
+							prospectEmail: prospectProposals.prospectEmail,
+							prospectMobile: prospectProposals.prospectMobile,
+						})
+						.from(prospectProposals)
+						.where(sql`${prospectProposals.id} = ANY(${clientIds})`),
 				]);
 
 				// Normalize to a common shape (respecting explicit marketing opt-outs on registered users)
@@ -3252,6 +3322,18 @@ export function registerMarketingRoutes(app: Express) {
 						name: p.name || "Valued Client",
 						email: p.email || null,
 						phone: p.mobile || null,
+					})),
+					...agentLeadRows.map((l) => ({
+						id: l.id,
+						name: l.name || "Valued Client",
+						email: l.email || null,
+						phone: l.phone || null,
+					})),
+					...proposalRows.map((p) => ({
+						id: p.id,
+						name: p.prospectName || "Valued Client",
+						email: p.prospectEmail || null,
+						phone: p.prospectMobile || null,
 					})),
 				];
 
@@ -3830,6 +3912,7 @@ export function registerMarketingRoutes(app: Express) {
 						recipientCount: 150,
 						sentCount: 145,
 						deliveredCount: 140,
+						readCount: 95,
 						openedCount: 95,
 						clickedCount: 30,
 						failedCount: 5,
@@ -3845,6 +3928,7 @@ export function registerMarketingRoutes(app: Express) {
 						recipientCount: 200,
 						sentCount: 195,
 						deliveredCount: 190,
+						readCount: 0,
 						openedCount: 0,
 						clickedCount: 0,
 						failedCount: 5,
@@ -3860,6 +3944,7 @@ export function registerMarketingRoutes(app: Express) {
 						recipientCount: 0,
 						sentCount: 0,
 						deliveredCount: 0,
+						readCount: 0,
 						openedCount: 0,
 						clickedCount: 0,
 						failedCount: 0,
