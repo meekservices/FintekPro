@@ -107,6 +107,11 @@ const partnerNavSections: NavSection[] = [
 						href: "/partner/bulk-communication",
 						description: "Client alerts & acquisition campaigns",
 					},
+					{
+						title: "Festival Greetings",
+						href: "/partner/festival-greetings",
+						description: "New Year & festive WhatsApp/Email cards",
+					},
 				],
 			},
 			{

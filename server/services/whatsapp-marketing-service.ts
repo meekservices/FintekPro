@@ -44,7 +44,7 @@ interface WhatsAppTemplate {
 	variables?: string[];
 }
 
-const MARKETING_TEMPLATES: Record<string, WhatsAppTemplate> = {
+export const MARKETING_TEMPLATES: Record<string, WhatsAppTemplate> = {
 	welcome: {
 		contentSid: process.env.TWILIO_WA_TEMPLATE_WELCOME || "",
 		name: "welcome_template",

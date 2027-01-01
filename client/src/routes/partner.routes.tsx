@@ -68,6 +68,9 @@ const PartnerCRM = lazyWithRetry(() => import("@/pages/agent-zoho-crm"));
 const AgentBulkCommunication = lazyWithRetry(
 	() => import("@/pages/agent-bulk-communication"),
 );
+const FestivalGreetingPreview = lazyWithRetry(
+	() => import("@/pages/agent/festival-greeting-preview"),
+);
 const LeadProspecting = lazyWithRetry(
 	() => import("@/pages/admin/lead-prospecting"),
 );
@@ -368,6 +371,24 @@ export function PartnerRoutes() {
 					<PartnerShell>
 						<Suspense fallback={<PartnerLoading />}>
 							<AgentBulkCommunication />
+						</Suspense>
+					</PartnerShell>
+				)}
+			</Route>
+			<Route path="/partner/festival-greetings">
+				{() => (
+					<PartnerShell>
+						<Suspense fallback={<PartnerLoading />}>
+							<FestivalGreetingPreview />
+						</Suspense>
+					</PartnerShell>
+				)}
+			</Route>
+			<Route path="/agent/festival-greetings">
+				{() => (
+					<PartnerShell>
+						<Suspense fallback={<PartnerLoading />}>
+							<FestivalGreetingPreview />
 						</Suspense>
 					</PartnerShell>
 				)}

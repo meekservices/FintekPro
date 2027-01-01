@@ -335,38 +335,88 @@ export function registerAgentCapitalGainPart2Part2Routes(app: Express): void {
 			}
 
 			let successCount = 0;
+			let metaSent = 0;
 			let failedCount = 0;
 			const broadcastId = `whatsapp-${Date.now()}`;
 			const vars = templateVariables || templateParams || bodyParams;
 			const targetKey = templateId || templateName;
+			const sanitizeMetaParam = (value: string, maxLen = 400): string =>
+				value
+					.replace(/[\r\n\t]+/g, " ")
+					.replace(/ {5,}/g, " ")
+					.trim()
+					.slice(0, maxLen);
 
 			let sampleMessage = "";
 
 			try {
-				const { whatsappDispatcher } = await import(
-					"../services/whatsapp-dispatcher"
-				);
+				const [{ whatsappDispatcher }, { whatsAppMarketingService, MARKETING_TEMPLATES }] =
+					await Promise.all([
+						import("../services/whatsapp-dispatcher"),
+						import("../services/whatsapp-marketing-service"),
+					]);
+				const varRecord: Record<string, string> =
+					vars && !Array.isArray(vars) && typeof vars === "object"
+						? (vars as Record<string, string>)
+						: {};
+				const isKnownTemplate =
+					typeof targetKey === "string" && targetKey in MARKETING_TEMPLATES;
+				const fallbackFestivalTemplate =
+					process.env.META_WHATSAPP_FESTIVAL_TEMPLATE?.trim() ||
+					"fintekpro_festival_greeting";
 
-				const dispatchList = (recipients as Array<{ phone?: string; firstName?: string; lastName?: string; id?: string }>)
+				const dispatchList = (
+					recipients as Array<{
+						phone?: string;
+						firstName?: string;
+						lastName?: string;
+						id?: string;
+					}>
+				)
 					.filter((r) => !!r.phone)
 					.map((r) => {
+						const recipientName =
+							[r.firstName, r.lastName].filter(Boolean).join(" ").trim() ||
+							"Valued Client";
 						const personalizedMessage = hydrateWhatsAppTemplate(
 							targetKey,
 							vars,
 							r.firstName,
 						);
 						if (!sampleMessage) sampleMessage = personalizedMessage;
+
+						let metaTemplateName = fallbackFestivalTemplate;
+						let metaTemplateParams = [
+							sanitizeMetaParam(recipientName, 80),
+							sanitizeMetaParam(String(name || "New Year 2027"), 80),
+							sanitizeMetaParam(personalizedMessage, 400),
+						];
+
+						if (isKnownTemplate) {
+							const resolved = whatsAppMarketingService.resolveMetaTemplatePayload(
+								targetKey,
+								{ ...varRecord, customer_name: recipientName },
+							);
+							metaTemplateName = resolved.templateName;
+							metaTemplateParams = resolved.templateParams.map((p, idx) =>
+								sanitizeMetaParam(p, idx < 2 ? 80 : 400),
+							);
+						}
+
 						return {
 							mobile: r.phone!,
 							message: personalizedMessage,
 							mediaUrl: mediaUrl || undefined,
 							category: "AGENT_CAMPAIGN",
 							templateType: templateId || templateName,
+							metaTemplateName,
+							metaTemplateParams,
 						};
 					});
 
 				const bulk = await whatsappDispatcher.sendBulk(dispatchList);
-				successCount = bulk.irisSent + bulk.twilioSent;
+				metaSent = bulk.metaSent;
+				successCount = bulk.metaSent + bulk.irisSent + bulk.twilioSent;
 				failedCount = bulk.failed;
 			} catch (importError) {
 				successCount = recipients.length;
@@ -425,6 +475,7 @@ export function registerAgentCapitalGainPart2Part2Routes(app: Express): void {
 				type: "whatsapp",
 				totalRecipients: recipients.length,
 				successCount,
+				metaSent,
 				failedCount,
 				status: "completed",
 			});
