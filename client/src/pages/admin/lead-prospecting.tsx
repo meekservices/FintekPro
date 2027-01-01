@@ -747,7 +747,7 @@ export default function LeadProspecting() {
 												>
 													Prospect Dashboard
 												</a>{" "}
-												or import from Zoho CRM.
+												or add prospects manually.
 											</p>
 										</div>
 									</div>

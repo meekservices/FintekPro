@@ -206,7 +206,6 @@ export default function AdminProspectDashboardPage() {
 	const [isCreateB2BOpen, setIsCreateB2BOpen] = useState(false);
 	const [isCreateIndividualOpen, setIsCreateIndividualOpen] = useState(false);
 	const [isAssignOpen, setIsAssignOpen] = useState(false);
-	const [isZohoImportOpen, setIsZohoImportOpen] = useState(false);
 	const [assignTarget, setAssignTarget] = useState<{
 		id: string;
 		type: "b2b" | "individual";
@@ -275,13 +274,6 @@ export default function AdminProspectDashboardPage() {
 
 	const { data: agents = [] } = useQuery<Agent[]>({
 		queryKey: ["/api/admin/prospects/agents"],
-	});
-
-	const { data: zohoStatus } = useQuery<{
-		configured: boolean;
-		connectionId: string | null;
-	}>({
-		queryKey: ["/api/admin/prospects/zoho-status"],
 	});
 
 	const createB2BMutation = useMutation({
@@ -472,40 +464,6 @@ export default function AdminProspectDashboardPage() {
 		enabled: activeTab === "top-prospects",
 	});
 
-	const zohoImportMutation = useMutation({
-		mutationFn: async ({
-			module,
-			assignToAgent,
-			maxRecords,
-		}: { module: string; assignToAgent?: string; maxRecords: number }) => {
-			const response = await apiRequest(
-				"/api/admin/prospects/import/zoho-crm",
-				{
-					method: "POST",
-					body: JSON.stringify({ module, assignToAgent, maxRecords }),
-				},
-			);
-			return response;
-		},
-		onSuccess: (data: any) => {
-			toast({
-				title: "Import Complete",
-				description: `Imported ${data.imported} leads, skipped ${data.skipped} duplicates`,
-			});
-			setIsZohoImportOpen(false);
-			queryClient.invalidateQueries({ queryKey: ["/api/admin/prospects"] });
-			refetchB2B();
-			refetchMetrics();
-		},
-		onError: (error: any) => {
-			toast({
-				title: "Import Failed",
-				description: error.message,
-				variant: "destructive",
-			});
-		},
-	});
-
 	const updateLeadMutation = useMutation({
 		mutationFn: async (data: { id: string; updates: Partial<B2BLead> }) => {
 			const response = await apiRequest(
@@ -575,12 +533,6 @@ export default function AdminProspectDashboardPage() {
 						<RefreshCw className="mr-2 h-4 w-4" />
 						Refresh
 					</Button>
-					{zohoStatus?.configured && (
-						<Button variant="outline" onClick={() => setIsZohoImportOpen(true)}>
-							<Cloud className="mr-2 h-4 w-4" />
-							Import from Zoho
-						</Button>
-					)}
 				</div>
 			</div>
 
@@ -815,7 +767,7 @@ export default function AdminProspectDashboardPage() {
 								<div>
 									<CardTitle>B2B Leads</CardTitle>
 									<CardDescription>
-										Company leads from Credhive, Zoho CRM, and manual entry
+										Company leads from CredHive, MCA intelligence, and manual entry
 									</CardDescription>
 								</div>
 								<div className="flex gap-2">
@@ -1477,20 +1429,6 @@ export default function AdminProspectDashboardPage() {
 				isPending={assignMutation.isPending || bulkAssignMutation.isPending}
 			/>
 
-			<ZohoImportDialog
-				open={isZohoImportOpen}
-				onOpenChange={setIsZohoImportOpen}
-				agents={agents}
-				onSubmit={(module, agentId, maxRecords) =>
-					zohoImportMutation.mutate({
-						module,
-						assignToAgent: agentId,
-						maxRecords: maxRecords ?? 0,
-					})
-				}
-				isPending={zohoImportMutation.isPending}
-			/>
-
 			<EditLeadDialog
 				open={isEditLeadOpen}
 				onOpenChange={(open) => {
@@ -2028,104 +1966,6 @@ function AssignDialog({
 					>
 						{isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
 						Assign
-					</Button>
-				</DialogFooter>
-			</DialogContent>
-		</Dialog>
-	);
-}
-
-function ZohoImportDialog({
-	open,
-	onOpenChange,
-	agents,
-	onSubmit,
-	isPending,
-}: {
-	open: boolean;
-	onOpenChange: (open: boolean) => void;
-	agents: Agent[];
-	onSubmit: (module: string, agentId?: string, maxRecords?: number) => void;
-	isPending: boolean;
-}) {
-	const [module, setModule] = useState("Leads");
-	const [agentId, setAgentId] = useState("");
-	const [maxRecords, setMaxRecords] = useState(100);
-
-	return (
-		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent>
-				<DialogHeader>
-					<DialogTitle className="flex items-center gap-2">
-						<Cloud className="h-5 w-5" />
-						Import from Zoho CRM
-					</DialogTitle>
-					<DialogDescription>
-						Import leads or contacts from your connected Zoho CRM
-					</DialogDescription>
-				</DialogHeader>
-				<div className="grid gap-4 py-4">
-					<div className="grid gap-2">
-						<Label>Import From</Label>
-						<Select value={module} onValueChange={setModule}>
-							<SelectTrigger>
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="Leads">Leads</SelectItem>
-								<SelectItem value="Contacts">Contacts</SelectItem>
-							</SelectContent>
-						</Select>
-					</div>
-					<div className="grid gap-2">
-						<Label>Assign to Agent (Optional)</Label>
-						<Select value={agentId} onValueChange={setAgentId}>
-							<SelectTrigger>
-								<SelectValue placeholder="Leave unassigned" />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="">Unassigned</SelectItem>
-								{agents.map((agent) => (
-									<SelectItem key={agent.id} value={agent.id}>
-										{agent.firstName} {agent.lastName}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
-					</div>
-					<div className="grid gap-2">
-						<Label>Max Records</Label>
-						<Select
-							value={maxRecords.toString()}
-							onValueChange={(v) => setMaxRecords(Number.parseInt(v))}
-						>
-							<SelectTrigger>
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="50">50 records</SelectItem>
-								<SelectItem value="100">100 records</SelectItem>
-								<SelectItem value="200">200 records</SelectItem>
-							</SelectContent>
-						</Select>
-					</div>
-					<Alert>
-						<AlertCircle className="h-4 w-4" />
-						<AlertDescription>
-							Duplicate records (matching email) will be automatically skipped.
-						</AlertDescription>
-					</Alert>
-				</div>
-				<DialogFooter>
-					<Button variant="outline" onClick={() => onOpenChange(false)}>
-						Cancel
-					</Button>
-					<Button
-						onClick={() => onSubmit(module, agentId || undefined, maxRecords)}
-						disabled={isPending}
-					>
-						{isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-						Import
 					</Button>
 				</DialogFooter>
 			</DialogContent>

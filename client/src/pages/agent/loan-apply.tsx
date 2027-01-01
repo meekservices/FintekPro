@@ -2965,35 +2965,6 @@ export default function AgentLoanApplyPage() {
 										</Button>
 									</label>
 									<Button
-										variant="outline"
-										onClick={async () => {
-											try {
-												await apiRequest(
-													"/api/agent/loans/banker-contacts/sync-zoho",
-													{
-														method: "POST",
-														body: JSON.stringify({ direction: "both" }),
-													},
-												);
-												toast({
-													title: "Zoho Sync Complete",
-													description: "Banker contacts synced with Zoho CRM",
-												});
-												queryClient.invalidateQueries({
-													queryKey: ["/api/agent/loans/banker-contacts"],
-												});
-											} catch (err: any) {
-												toast({
-													title: "Sync Failed",
-													description: err.message,
-													variant: "destructive",
-												});
-											}
-										}}
-									>
-										<RefreshCw className="h-4 w-4 mr-1" /> Sync Zoho
-									</Button>
-									<Button
 										variant="default"
 										onClick={() => setAddContactOpen(true)}
 									>

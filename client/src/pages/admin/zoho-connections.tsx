@@ -309,8 +309,7 @@ export default function ZohoConnectionsPage() {
 						<LinkIcon className="w-12 h-12 text-muted-foreground mb-4" />
 						<h3 className="text-lg font-medium mb-2">No Connections</h3>
 						<p className="text-muted-foreground text-center mb-4">
-							Connect FintekPro to Zoho to enable CRM, Books, Desk, and
-							WorkDrive integrations
+							Connect FintekPro to Zoho Books for accounting, invoicing, and ledger sync
 						</p>
 						<Button
 							onClick={() => setIsSetupOpen(true)}

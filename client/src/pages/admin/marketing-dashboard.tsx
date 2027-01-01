@@ -250,7 +250,7 @@ export default function MarketingDashboard() {
 								<CardTitle className="text-base">Email Campaigns</CardTitle>
 							</div>
 							<CardDescription>
-								Create and manage email campaigns via Zoho Campaigns
+								Create and manage email campaigns via Google Workspace Mail
 							</CardDescription>
 						</CardHeader>
 					</Card>

@@ -105,7 +105,7 @@ export default function CopilotCrmIntelligence() {
 						CRM Intelligence
 					</h1>
 					<div style={{ fontSize: "0.78rem", color: "#94a3b8" }}>
-						Lead scoring, stage routing &amp; Zoho CRM sync
+						Lead scoring, stage routing &amp; FintekPro Native CRM
 					</div>
 				</div>
 				<div

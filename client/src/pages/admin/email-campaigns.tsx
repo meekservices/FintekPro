@@ -163,7 +163,7 @@ export default function EmailCampaigns() {
 				<div>
 					<h1 className="text-3xl font-bold tracking-tight">Email Campaigns</h1>
 					<p className="text-muted-foreground">
-						Create and manage email campaigns via Zoho Campaigns
+						Create and manage email campaigns via Google Workspace Mail
 					</p>
 				</div>
 				<Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>

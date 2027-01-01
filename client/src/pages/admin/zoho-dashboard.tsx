@@ -180,7 +180,7 @@ export default function ZohoDashboardPage() {
 						Zoho Integration Dashboard
 					</h1>
 					<p className="text-muted-foreground mt-2">
-						Manage all Zoho applications - CRM, Books, Campaigns, Meeting & Sign
+						Manage Zoho Books accounting, invoicing, and ledger integration
 					</p>
 				</div>
 				<Button variant="outline" onClick={() => refetchStatus()}>

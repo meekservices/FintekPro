@@ -1436,7 +1436,7 @@ export default function FieldAgentPortal() {
 												</CardTitle>
 												<CardDescription>
 													Schedule and manage video meetings with clients via
-													Zoho Meetings
+													Google Meet
 												</CardDescription>
 											</div>
 											<Dialog
@@ -1856,7 +1856,7 @@ export default function FieldAgentPortal() {
 												</h3>
 												<p className="text-muted-foreground mb-4">
 													Schedule your first video meeting with a client using
-													Zoho Meetings
+													Google Meet
 												</p>
 												<Button
 													onClick={() => setMeetingDialog(true)}
@@ -1905,7 +1905,7 @@ export default function FieldAgentPortal() {
 										</Button>
 										<div className="pt-2 border-t">
 											<p className="text-xs text-muted-foreground">
-												Use Zoho Campaigns to send personalized greetings to
+												Use Meta WhatsApp Cloud API &amp; Google Workspace Email to send personalized greetings to
 												your clients on festivals and special occasions.
 											</p>
 										</div>

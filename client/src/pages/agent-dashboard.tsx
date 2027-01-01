@@ -2600,7 +2600,7 @@ export default function AgentDashboard() {
 									</CardTitle>
 									<CardDescription>
 										Schedule and manage video meetings with your clients via
-										Zoho Meetings
+										Google Meet
 									</CardDescription>
 								</div>
 								<Dialog open={meetingDialog} onOpenChange={setMeetingDialog}>
@@ -2977,8 +2977,8 @@ export default function AgentDashboard() {
 										No Meetings Scheduled
 									</h3>
 									<p className="text-muted-foreground mb-4">
-										Schedule your first video meeting with a client using Zoho
-										Meetings
+										Schedule your first video meeting with a client using Google
+										Meet
 									</p>
 									<Button
 										onClick={() => setMeetingDialog(true)}

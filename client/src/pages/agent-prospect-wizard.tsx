@@ -933,8 +933,6 @@ export default function AgentProspectWizard() {
 	const urlProspectId = urlParams.get("prospectId");
 	const routeProspectId = params?.id || params?.prospectId;
 	const effectiveProspectId = routeProspectId || urlProspectId;
-	const zohoLeadId = urlParams.get("leadId");
-	const zohoSource = urlParams.get("source");
 
 	const [currentStep, setCurrentStep] = useState(1);
 	const [showShareDialog, setShowShareDialog] = useState(false);
@@ -3287,45 +3285,6 @@ export default function AgentProspectWizard() {
 		},
 	});
 
-	const syncProposalToZohoMutation = useMutation<any, any, any>({
-		mutationFn: async (proposalData: {
-			proposalId: string;
-			proposalType: string;
-			products: string[];
-			amount: number;
-		}) => {
-			if (!zohoLeadId || zohoSource !== "zoho")
-				return { skipped: true, synced: false };
-			try {
-				const result = await apiRequest(
-					`/api/agent/zoho/leads/${zohoLeadId}/proposal`,
-					{
-						method: "POST",
-						body: JSON.stringify(proposalData),
-					},
-				);
-				return result;
-			} catch (error: any) {
-				return {
-					success: false,
-					synced: false,
-					message: error?.message || "Failed to sync to Zoho CRM",
-				};
-			}
-		},
-	});
-
-	// Zoho CRM Two-Way Sync
-	const { data: zohoStatus } = useQuery<{
-		success: boolean;
-		isConnected: boolean;
-		isAvailable: boolean;
-		isMaster: boolean;
-	}>({
-		queryKey: ["/api/agent-wizard/zoho/status"],
-		staleTime: 60000,
-	});
-
 	// Prospect Readiness Status Query
 	interface ReadinessCheck {
 		isReady: boolean;
@@ -3346,105 +3305,6 @@ export default function AgentProspectWizard() {
 		queryKey: ["/api/agent-wizard/prospects", prospectId, "readiness"],
 		enabled: !!prospectId && currentStep >= 2,
 		staleTime: 10000,
-	});
-
-	const [showZohoImportDialog, setShowZohoImportDialog] = useState(false);
-	const [selectedAgentForImport, setSelectedAgentForImport] =
-		useState<string>("");
-
-	// Fetch team agents for master to assign during import
-	const { data: teamAgentsData } = useQuery<{
-		success: boolean;
-		agents: Array<{
-			id: string;
-			name: string;
-			email: string;
-			isMaster: boolean;
-		}>;
-	}>({
-		queryKey: ["/api/agent-wizard/zoho/team-agents"],
-		enabled: !!zohoStatus?.isMaster,
-		staleTime: 60000,
-	});
-
-	const importZohoLeadsMutation = useMutation<any, any, any>({
-		mutationFn: async ({
-			limit = 50,
-			skipExisting = true,
-			assignToAgentId,
-		}: {
-			limit?: number;
-			skipExisting?: boolean;
-			assignToAgentId?: string;
-		}) => {
-			return await apiRequest("/api/agent-wizard/zoho/import/leads", {
-				method: "POST",
-				body: JSON.stringify({
-					limit,
-					skipExisting,
-					assignToAgentId: assignToAgentId || undefined,
-				}),
-			});
-		},
-		onSuccess: (data) => {
-			if (data.success) {
-				toast({
-					title: "Leads Imported",
-					description: `Imported ${data.imported} leads, skipped ${data.skipped} duplicates`,
-				});
-				queryClient.invalidateQueries({
-					queryKey: ["/api/agent-wizard/prospects"],
-				});
-				setShowZohoImportDialog(false);
-			}
-		},
-		onError: (error: any) => {
-			toast({
-				title: "Import Failed",
-				description: error.message,
-				variant: "destructive",
-			});
-		},
-	});
-
-	const importZohoContactsMutation = useMutation<any, any, any>({
-		mutationFn: async ({
-			limit = 50,
-			skipExisting = true,
-			assignToAgentId,
-		}: {
-			limit?: number;
-			skipExisting?: boolean;
-			assignToAgentId?: string;
-		}) => {
-			return await apiRequest("/api/agent-wizard/zoho/import/contacts", {
-				method: "POST",
-				body: JSON.stringify({
-					limit,
-					skipExisting,
-					assignToAgentId: assignToAgentId || undefined,
-				}),
-			});
-		},
-		onSuccess: (data) => {
-			if (data.success) {
-				toast({
-					title: "Contacts Imported",
-					description: `Imported ${data.imported} contacts, skipped ${data.skipped} duplicates`,
-				});
-				queryClient.invalidateQueries({
-					queryKey: ["/api/agent-wizard/prospects"],
-				});
-				setShowZohoImportDialog(false);
-			}
-		},
-		onError: (error: any) => {
-			toast({
-				title: "Import Failed",
-				description: error.message,
-				variant: "destructive",
-			});
-		},
 	});
 
 	const generateProposalMutation = useMutation<any, any, any>({
@@ -3491,35 +3351,6 @@ export default function AgentProspectWizard() {
 					description: "Investment proposal ready to share!",
 				});
 				setCurrentStep(16);
-
-				if (zohoLeadId && zohoSource === "zoho") {
-					const products = selectedCategories.filter(
-						(c: any) =>
-							customAllocations[c as keyof typeof customAllocations] > 0,
-					);
-					const syncResult = await syncProposalToZohoMutation.mutateAsync({
-						proposalId: data.proposal.proposalId,
-						proposalType: "Multi-Product Investment",
-						products,
-						amount: freshInvestmentAmount,
-					});
-
-					if (syncResult?.skipped) {
-						// No sync attempted - silent
-					} else if (syncResult?.success && syncResult?.synced) {
-						toast({
-							title: "Synced to Zoho",
-							description: "Proposal logged to Zoho CRM lead",
-						});
-					} else {
-						toast({
-							title: "Zoho Sync Failed",
-							description:
-								syncResult?.message || "Could not sync proposal to Zoho CRM",
-							variant: "destructive",
-						});
-					}
-				}
 			}
 		},
 	});
@@ -4127,18 +3958,6 @@ export default function AgentProspectWizard() {
 											data-testid="prospect-search-input"
 										/>
 									</div>
-									{zohoStatus?.isConnected && zohoStatus?.isMaster && (
-										<Button
-											variant="outline"
-											size="default"
-											onClick={() => setShowZohoImportDialog(true)}
-											className="flex items-center gap-2"
-											data-testid="zoho-import-btn"
-										>
-											<Download className="h-4 w-4" />
-											<span className="hidden sm:inline">Import from Zoho</span>
-										</Button>
-									)}
 								</div>
 
 								{loadingProspects ? (
@@ -11612,116 +11431,6 @@ export default function AgentProspectWizard() {
 							<span>Copy Link</span>
 						</Button>
 					</div>
-				</DialogContent>
-			</Dialog>
-
-			<Dialog
-				open={showZohoImportDialog}
-				onOpenChange={(open) => {
-					setShowZohoImportDialog(open);
-					if (!open) setSelectedAgentForImport("");
-				}}
-			>
-				<DialogContent className="sm:max-w-md">
-					<DialogHeader>
-						<DialogTitle className="flex items-center gap-2">
-							<Globe className="h-5 w-5" />
-							Import from Zoho CRM
-						</DialogTitle>
-						<DialogDescription>
-							Import leads or contacts from your connected Zoho CRM account
-						</DialogDescription>
-					</DialogHeader>
-					<div className="space-y-4 py-4">
-						{/* Agent Assignment Dropdown */}
-						{teamAgentsData?.agents && teamAgentsData.agents.length > 1 && (
-							<div className="space-y-2">
-								<Label htmlFor="assign-agent">Assign to Agent</Label>
-								<Select
-									value={selectedAgentForImport}
-									onValueChange={setSelectedAgentForImport}
-								>
-									<SelectTrigger
-										id="assign-agent"
-										data-testid="zoho-agent-select"
-									>
-										<SelectValue placeholder="Assign to myself (default)" />
-									</SelectTrigger>
-									<SelectContent>
-										{teamAgentsData.agents.map((agent) => (
-											<SelectItem key={agent.id} value={agent.id}>
-												{agent.name} {agent.isMaster ? "(Me)" : ""}
-											</SelectItem>
-										))}
-									</SelectContent>
-								</Select>
-								<p className="text-xs text-muted-foreground">
-									Choose which team member to assign the imported leads/contacts
-									to
-								</p>
-							</div>
-						)}
-						<div className="grid grid-cols-2 gap-4">
-							<Button
-								variant="outline"
-								className="flex flex-col h-24 gap-2"
-								onClick={() =>
-									importZohoLeadsMutation.mutate({
-										limit: 50,
-										skipExisting: true,
-										assignToAgentId: selectedAgentForImport || undefined,
-									})
-								}
-								disabled={
-									importZohoLeadsMutation.isPending ||
-									importZohoContactsMutation.isPending
-								}
-								data-testid="import-zoho-leads-btn"
-							>
-								{importZohoLeadsMutation.isPending ? (
-									<Loader2 className="h-8 w-8 animate-spin" />
-								) : (
-									<Users className="h-8 w-8" />
-								)}
-								<span>Import Leads</span>
-							</Button>
-							<Button
-								variant="outline"
-								className="flex flex-col h-24 gap-2"
-								onClick={() =>
-									importZohoContactsMutation.mutate({
-										limit: 50,
-										skipExisting: true,
-										assignToAgentId: selectedAgentForImport || undefined,
-									})
-								}
-								disabled={
-									importZohoLeadsMutation.isPending ||
-									importZohoContactsMutation.isPending
-								}
-								data-testid="import-zoho-contacts-btn"
-							>
-								{importZohoContactsMutation.isPending ? (
-									<Loader2 className="h-8 w-8 animate-spin" />
-								) : (
-									<User className="h-8 w-8" />
-								)}
-								<span>Import Contacts</span>
-							</Button>
-						</div>
-						<p className="text-xs text-muted-foreground text-center">
-							Existing duplicates will be automatically skipped. Imports up to
-							50 records at a time.
-						</p>
-					</div>
-					<DialogFooter>
-						<Button
-							variant="outline"
-							onClick={() => setShowZohoImportDialog(false)}
-						>
-							Close
-						</Button>
-					</DialogFooter>
 				</DialogContent>
 			</Dialog>
 
