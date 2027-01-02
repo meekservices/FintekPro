@@ -23,6 +23,19 @@ const PARTNER_ID = (process.env.EXPLORIUM_PARTNER_ID ?? "").trim();
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RETRIES = 3;
 const RETRY_BASE_MS = 500;
+const CIRCUIT_BREAKER_COOLDOWN_MS = 5 * 60 * 1000;
+
+let exploriumCooldownUntil = 0;
+
+/**
+ * Purpose: Reset the Explorium circuit-breaker cooldown (used in tests or manual retries).
+ * Inputs: None.
+ * Outputs: void.
+ * Edge cases: Safe to call at any time.
+ */
+export function resetExploriumCooldown(): void {
+  exploriumCooldownUntil = 0;
+}
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -132,6 +145,9 @@ async function callExplorium<T>(
   if (!PARTNER_ID) {
     throw new Error("EXPLORIUM_PARTNER_ID is not configured. Set it in .env.");
   }
+  if (Date.now() < exploriumCooldownUntil) {
+    throw new Error("Explorium circuit breaker open due to recent network/auth failure");
+  }
 
   const url = `${BASE_URL}${path}`;
   const startMs = Date.now();
@@ -155,6 +171,9 @@ async function callExplorium<T>(
 
     if (!response.ok) {
       const errorBody = await response.text();
+      if (response.status === 401 || response.status === 403) {
+        exploriumCooldownUntil = Date.now() + CIRCUIT_BREAKER_COOLDOWN_MS;
+      }
       if ((response.status === 429 || response.status >= 500) && attempt <= MAX_RETRIES) {
         const waitMs = RETRY_BASE_MS * 2 ** (attempt - 1);
         logger.warn(`[Explorium] ${method} ${path} → ${response.status} — retrying in ${waitMs}ms (attempt ${attempt}/${MAX_RETRIES})`);
@@ -169,6 +188,17 @@ async function callExplorium<T>(
     logger.info("EXPLORIUM_API_CALL", { path, method, status: response.status, latency_ms: latencyMs });
     return data;
   } catch (err: any) {
+    const errCode = err?.code || err?.cause?.code || "";
+    if (errCode === "ENOTFOUND" || errCode === "EAI_AGAIN") {
+      exploriumCooldownUntil = Date.now() + CIRCUIT_BREAKER_COOLDOWN_MS;
+      logger.warn("EXPLORIUM_DNS_CIRCUIT_OPEN", {
+        event: "EXPLORIUM_DNS_CIRCUIT_OPEN",
+        path,
+        error_code: errCode,
+        cooldown_ms: CIRCUIT_BREAKER_COOLDOWN_MS,
+        status: "fallback",
+      });
+    }
     if (err.name === "AbortError") throw new Error(`Explorium API timeout after ${DEFAULT_TIMEOUT_MS}ms: ${path}`);
     throw err;
   } finally {
@@ -220,12 +250,19 @@ export async function matchBusiness(
   domain?: string,
 ): Promise<ExploriumMatchResult | null> {
   try {
-    const result = await callExplorium<{ matches: ExploriumMatchResult[] }>(
-      "POST",
-      "/businesses/match",
-      { name, domain },
+    const entry: { name: string; domain?: string } = { name };
+    if (domain) entry.domain = domain;
+    const result = await callExplorium<{
+      matched_businesses?: ExploriumMatchResult[];
+      matches?: ExploriumMatchResult[];
+      data?: ExploriumMatchResult[];
+    }>("POST", "/businesses/match", { businesses_to_match: [entry] });
+    return (
+      result.matched_businesses?.[0] ??
+      result.matches?.[0] ??
+      result.data?.[0] ??
+      null
     );
-    return result.matches?.[0] ?? null;
   } catch {
     return null;
   }
@@ -436,7 +473,9 @@ export async function fetchBusinessDecisionMakerContacts(params: {
             data?: Array<Record<string, unknown>>;
             contacts?: Array<Record<string, unknown>>;
             enrichments?: Array<Record<string, unknown>>;
-          }>("POST", "/prospects/contacts", { prospect_ids: prospectIds });
+          }>("POST", "/prospects/contacts_information/bulk_enrich", {
+            prospect_ids: prospectIds,
+          });
           const revealRows =
             revealRes?.data ?? revealRes?.contacts ?? revealRes?.enrichments ?? [];
           if (Array.isArray(revealRows)) {

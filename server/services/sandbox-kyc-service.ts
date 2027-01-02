@@ -125,30 +125,25 @@ const isTestEnvironment = SANDBOX_API_KEY.startsWith("key_test");
 
 export class SandboxKYCService {
 	/**
-	 * Verify company details via MCA (Ministry of Corporate Affairs)
-	 * @param cin - Corporate Identification Number
+	 * Purpose: Verify company or LLP details via Sandbox.co.in active MCA endpoint.
+	 * Inputs: cin - 21-character Corporate Identification Number or LLPIN (e.g. AAA-1234 / AAA-12345).
+	 * Outputs: Normalized MCACompanyDetails object.
+	 * Edge cases: Uses POST /kyc/mca/company/master-data with { cin } and raw JWT Authorization header.
 	 */
 	async verifyCompanyMCA(cin: string): Promise<MCACompanyDetails> {
 		const token = await getSandboxAccessToken();
-
-		// CINs are exactly 21 chars. LLPINs are typically 7-8 chars with a hyphen (e.g., AAA-1234).
-		const isLLP = cin.length < 15 && cin.includes("-");
-		const endpoint = isLLP
-			? "/mca/llp/master-data/search"
-			: "/mca/company/master-data/search";
+		const baseUrl = getSandboxBaseUrl();
+		const apiKey = getSandboxApiKey();
+		const normalizedCin = cin.trim().toUpperCase();
+		const isLLP = /^[A-Z]{3}-\d{4,5}$/.test(normalizedCin);
 
 		try {
 			const response = await axios.post(
-				`${SANDBOX_BASE_URL}${endpoint}`,
-				{
-					"@entity": "in.co.sandbox.kyc.mca.master_data.request",
-					id: cin,
-					consent: "y",
-					reason: "Corporate KYC verification for financial services",
-				},
+				`${baseUrl}/kyc/mca/company/master-data`,
+				{ cin: normalizedCin },
 				{
 					headers: {
-						"x-api-key": SANDBOX_API_KEY,
+						"x-api-key": apiKey,
 						Authorization: token,
 						"x-api-version": "1.0.0",
 						"Content-Type": "application/json",
@@ -160,11 +155,11 @@ export class SandboxKYCService {
 				throw new Error(response.data.message || "MCA verification failed");
 			}
 
-			const raw = response.data.data;
+			const raw = response.data.data || {};
 			const cmd = raw.company_master_data || raw.llp_master_data || raw;
 
 			return {
-				cin: cmd.cin || cmd.llpin || cin,
+				cin: cmd.cin || cmd.llpin || normalizedCin,
 				companyName: cmd.company_name || cmd.llp_name || "",
 				companyStatus:
 					cmd["company_status(for_efiling)"] ||
@@ -172,17 +167,29 @@ export class SandboxKYCService {
 					cmd.llp_status ||
 					"",
 				companyClass:
-					cmd.class_of_company || cmd.company_class || (isLLP ? "LLP" : ""),
-				companyCategory: cmd.company_category || (isLLP ? "LLP" : ""),
-				dateOfIncorporation: cmd.date_of_incorporation || "",
-				registeredAddress: cmd.registered_address || "",
-				paidUpCapital:
-					cmd["paid_up_capital(rs)"] ||
-					cmd.paid_up_capital ||
-					cmd.total_obligation_of_contribution ||
+					cmd.company_class ||
+					cmd.class_of_company ||
+					cmd.class ||
+					(isLLP ? "LLP" : ""),
+				companyCategory:
+					cmd.company_category || cmd.category || (isLLP ? "LLP" : ""),
+				dateOfIncorporation:
+					cmd.company_registration_date ||
+					cmd.date_of_registration ||
+					cmd.date_of_incorporation ||
 					"",
-				authorizedCapital:
-					cmd["authorised_capital(rs)"] || cmd.authorized_capital || "",
+				registeredAddress:
+					cmd.registered_office_address || cmd.registered_address || "",
+				paidUpCapital: String(
+					cmd["paid_up_capital(rs)"] ??
+						cmd.paidup_capital ??
+						cmd.paid_up_capital ??
+						cmd.total_obligation_of_contribution ??
+						"",
+				),
+				authorizedCapital: String(
+					cmd["authorised_capital(rs)"] ?? cmd.authorized_capital ?? "",
+				),
 				directors: (
 					raw.directors ||
 					raw.signatory ||
@@ -201,8 +208,12 @@ export class SandboxKYCService {
 						d.begin_date || d.appointment_date || d.date_of_appointment || "",
 				})),
 				registrationNumber: cmd.registration_number || "",
-				emailId: cmd.email_id || "",
-				lastAGMDate: cmd.date_of_last_agm || cmd.last_agm_date || "",
+				emailId: cmd.email_id || cmd.email_addr || "",
+				lastAGMDate:
+					cmd.date_of_last_agm ||
+					cmd.last_agm_date ||
+					cmd.last_annual_general_meeting_date ||
+					"",
 				lastBalanceSheetDate:
 					cmd.date_of_balance_sheet || cmd.last_balance_sheet_date || "",
 			};
@@ -218,73 +229,19 @@ export class SandboxKYCService {
 	}
 
 	/**
-	 * Verify director details via MCA using Director Identification Number (DIN)
-	 * @param din - 8-digit Director Identification Number
+	 * Purpose: Verify director details via MCA using Director Identification Number (DIN).
+	 * Inputs: din - 8-digit Director Identification Number.
+	 * Outputs: Throws descriptive error because Sandbox.co.in discontinued this endpoint.
+	 * Edge cases: Validates DIN format before throwing discontinuation notice.
 	 */
 	async verifyDirectorMCA(din: string): Promise<DirectorMCADetails> {
 		if (!/^\d{8}$/.test(din)) {
 			throw new Error("Invalid DIN format. DIN must be exactly 8 digits.");
 		}
 
-		const token = await getSandboxAccessToken();
-
-		try {
-			const response = await axios.post(
-				`${SANDBOX_BASE_URL}/mca/director/master-data/search`,
-				{
-					"@entity": "in.co.sandbox.kyc.mca.master_data.request",
-					id: din,
-					consent: "y",
-					reason: "Director KYC verification for financial services",
-				},
-				{
-					headers: {
-						"x-api-key": SANDBOX_API_KEY,
-						Authorization: token,
-						"x-api-version": "1.0.0",
-						"Content-Type": "application/json",
-					},
-				},
-			);
-
-			if (response.data.code !== 200) {
-				throw new Error(
-					response.data.message || "Director MCA verification failed",
-				);
-			}
-
-			const raw = response.data.data;
-			const directorData = raw.director_data || {};
-			const companyData: any[] = raw.company_data || [];
-			const llpData: any[] = raw.llp_data || [];
-
-			return {
-				din: directorData.din || din,
-				name: directorData.name || "",
-				companies: companyData.map((c: any) => ({
-					companyName: c.company_name || "",
-					designation: c.designation || "",
-					beginDate: c.begin_date || "",
-					endDate: c.end_date || "-",
-					cin: c["cin/fcrn"] || c.cin || "",
-				})),
-				llps: llpData.map((l: any) => ({
-					llpName: l.llp_name || "",
-					designation: l.designation || "",
-					beginDate: l.begin_date || "",
-					endDate: l.end_date || "-",
-					llpin: l["llpin/fllpin"] || l.llpin || "",
-				})),
-			};
-		} catch (error: any) {
-			console.error(
-				"Director MCA verification error:",
-				error.response?.data || error.message,
-			);
-			throw new Error(
-				`Director MCA verification failed: ${error.response?.data?.message || error.message}`,
-			);
-		}
+		throw new Error(
+			"MCA Director Master Data endpoint has been discontinued by Sandbox.co.in",
+		);
 	}
 
 	/**

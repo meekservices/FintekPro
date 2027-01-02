@@ -3,18 +3,47 @@
 import axios from "axios";
 import type { AxiosResponse } from "axios";
 
-const SANDBOX_API_KEY = (process.env.SANDBOX_API_KEY || "").trim();
-const SANDBOX_API_SECRET = (process.env.SANDBOX_API_SECRET || "").trim();
-
 let cachedToken: string | null = null;
 let tokenExpiry: number = 0;
 let baseUrlWarned = false;
 
+/**
+ * Purpose: Read SANDBOX_API_KEY dynamically from process.env.
+ * Inputs: None.
+ * Outputs: Trimmed API key string (empty string when unset).
+ * Edge cases: Never logs or exposes the key value.
+ */
+export function getSandboxApiKey(): string {
+	return (process.env.SANDBOX_API_KEY || "").trim();
+}
+
+/**
+ * Purpose: Read SANDBOX_API_SECRET dynamically from process.env.
+ * Inputs: None.
+ * Outputs: Trimmed API secret string (empty string when unset).
+ * Edge cases: Never logs or exposes the secret value.
+ */
+export function getSandboxApiSecret(): string {
+	return (process.env.SANDBOX_API_SECRET || "").trim();
+}
+
+/**
+ * Purpose: Resolve the Sandbox.co.in base URL from env or API key prefix.
+ * Inputs: None.
+ * Outputs: Production URL (https://api.sandbox.co.in) or test URL (https://test-api.sandbox.co.in).
+ * Edge cases: Honors explicit SANDBOX_BASE_URL without trailing slash; auto-selects production URL when key starts with key_live_.
+ */
 export function getSandboxBaseUrl(): string {
 	const explicit = process.env.SANDBOX_BASE_URL?.trim();
 	if (explicit) return explicit.replace(/\/$/, "");
+
+	const apiKey = getSandboxApiKey();
+	if (apiKey.startsWith("key_live_")) {
+		return "https://api.sandbox.co.in";
+	}
+
 	// Only warn when credentials are configured, and only once per process boot
-	if (SANDBOX_API_KEY && SANDBOX_API_SECRET && !baseUrlWarned) {
+	if (apiKey && getSandboxApiSecret() && !baseUrlWarned) {
 		baseUrlWarned = true;
 		console.warn(
 			"[Sandbox] SANDBOX_BASE_URL not set — defaulting to test environment (https://test-api.sandbox.co.in). Set SANDBOX_BASE_URL=https://api.sandbox.co.in for production.",
@@ -29,15 +58,7 @@ export function getSandboxEnvironment(): "TEST" | "PRODUCTION" {
 }
 
 export function hasSandboxCredentials(): boolean {
-	return !!(SANDBOX_API_KEY && SANDBOX_API_SECRET);
-}
-
-export function getSandboxApiKey(): string {
-	return SANDBOX_API_KEY;
-}
-
-export function getSandboxApiSecret(): string {
-	return SANDBOX_API_SECRET;
+	return !!(getSandboxApiKey() && getSandboxApiSecret());
 }
 
 export async function getSandboxAccessToken(): Promise<string> {
@@ -45,7 +66,9 @@ export async function getSandboxAccessToken(): Promise<string> {
 		return cachedToken;
 	}
 
-	if (!SANDBOX_API_KEY || !SANDBOX_API_SECRET) {
+	const apiKey = getSandboxApiKey();
+	const apiSecret = getSandboxApiSecret();
+	if (!apiKey || !apiSecret) {
 		console.warn(
 			"[Sandbox Auth] API credentials not configured. Returning dummy token for degraded mode.",
 		);
@@ -53,7 +76,11 @@ export async function getSandboxAccessToken(): Promise<string> {
 	}
 
 	const baseUrl = getSandboxBaseUrl();
-	const keyPrefix = SANDBOX_API_KEY.substring(0, 12);
+	const keyPrefix = apiKey.startsWith("key_live_")
+		? "key_live_"
+		: apiKey.startsWith("key_test_")
+			? "key_test_"
+			: apiKey.substring(0, 9);
 	console.log(
 		`[Sandbox Auth] Authenticating → ${baseUrl}/authenticate (key prefix: ${keyPrefix}...)`,
 	);
@@ -65,8 +92,8 @@ export async function getSandboxAccessToken(): Promise<string> {
 			{},
 			{
 				headers: {
-					"x-api-key": SANDBOX_API_KEY,
-					"x-api-secret": SANDBOX_API_SECRET,
+					"x-api-key": apiKey,
+					"x-api-secret": apiSecret,
 					"x-api-version": "1.0.0",
 					"Content-Type": "application/json",
 				},

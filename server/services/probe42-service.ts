@@ -33,11 +33,15 @@ import type { CredhiveDirector, CredhiveFinancialStatement } from "./credhive-se
 
 const PROBE42_API_KEY = (process.env.PROBE42_API_KEY ?? "").trim();
 const PROBE42_BASE_URL = (
-  process.env.PROBE42_BASE_URL ?? "https://apiportal.probe42.in/v2"
-).trim();
+  process.env.PROBE42_BASE_URL ?? "https://api.probe42.in/probe_pro"
+)
+  .trim()
+  .replace(/\/$/, "");
+const PROBE42_API_VERSION = (process.env.PROBE42_API_VERSION ?? "1.3").trim();
 
 const RETRY_DELAYS_MS = [400, 800, 1600];
 const CACHE_TTL_S = 86_400; // 24 hours
+const COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes on auth / IP-policy 403
 
 // ── Response types (public) ───────────────────────────────────────────────────
 
@@ -98,9 +102,10 @@ export interface Probe42FinancialsResponse {
 
 // ── Service ───────────────────────────────────────────────────────────────────
 
-class Probe42Service {
+export class Probe42Service {
   private readonly client: AxiosInstance;
   private readonly available: boolean;
+  private cooldownUntil = 0;
 
   constructor() {
     this.available = !!PROBE42_API_KEY;
@@ -109,6 +114,7 @@ class Probe42Service {
       timeout: 15_000,
       headers: {
         "x-api-key": PROBE42_API_KEY,
+        "x-api-version": PROBE42_API_VERSION,
         "Content-Type": "application/json",
         Accept: "application/json",
       },
@@ -120,58 +126,141 @@ class Probe42Service {
     return this.available;
   }
 
+  /**
+   * Purpose: Reset the circuit-breaker cooldown (intended for unit tests and manual retry).
+   * Inputs: None.
+   * Outputs: void.
+   * Edge cases: Safe to call regardless of cooldown state.
+   */
+  resetCooldown(): void {
+    this.cooldownUntil = 0;
+  }
+
+  /** Returns true while the service is in circuit-breaker cooldown after 401/403. */
+  private _isInCooldown(): boolean {
+    return Date.now() < this.cooldownUntil;
+  }
+
+  /** Check whether an identifier is an LLPIN (e.g. AAA-1234 / AAA-12345). */
+  private _isLlpin(id: string): boolean {
+    return /^[A-Z]{3}-\d{4,5}$/i.test(id.trim());
+  }
+
+  /**
+   * Purpose: Fetch and cache Probe42 v1.3 base-details for a corporate CIN or LLPIN.
+   * Inputs: id - normalized CIN or LLPIN; forceRefresh - bypass cache when true.
+   * Outputs: Raw response root object containing company/llp & authorized_signatories.
+   * Edge cases: Routes LLPINs to /llps/{id}/base-details and CINs to /companies/{id}/base-details.
+   */
+  private async _fetchBaseDetails(
+    id: string,
+    forceRefresh = false,
+  ): Promise<any> {
+    const normalized = id.trim().toUpperCase();
+    const cacheKey = `probe42:base:${normalized}`;
+    if (!forceRefresh) {
+      const cached = await distributedCache.getJson<any>(cacheKey);
+      if (cached) {
+        return cached;
+      }
+    }
+
+    const endpoint = this._isLlpin(normalized)
+      ? `/llps/${encodeURIComponent(normalized)}/base-details`
+      : `/companies/${encodeURIComponent(normalized)}/base-details`;
+
+    const response = await this._withRetry(() => this.client.get(endpoint));
+    const root: any = response.data?.data ?? response.data;
+    await distributedCache.setJson(cacheKey, root, CACHE_TTL_S);
+    return root;
+  }
+
   // ── Search ────────────────────────────────────────────────────────────────
 
   /**
-   * Search companies by name or CIN.
-   *
-   * @param query  Company name fragment or full 21-character CIN
+   * Purpose: Search companies or LLPs by name, CIN, or LLPIN via Probe42 v1.3.
+   * Inputs: query - company name fragment, 21-character CIN, or LLPIN.
+   * Outputs: Probe42SearchResponse with matched entities or structured error.
+   * Edge cases: Short-circuits during 401/403 cooldown; routes exact CIN/LLPIN directly to base-details.
    */
   async searchCompanies(query: string): Promise<Probe42SearchResponse> {
     if (!this.available) {
       return this._unavailable<Probe42SearchResponse>({ data: [] });
     }
+    if (this._isInCooldown()) {
+      return {
+        success: false,
+        data: [],
+        error: "Probe42 circuit breaker open due to recent auth/IP-policy rejection",
+      };
+    }
 
     const t0 = Date.now();
+    const trimmed = query.trim();
     try {
       const isCin = /^[A-Z]{1}[0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/i.test(
-        query.trim(),
+        trimmed,
       );
+      if (isCin || this._isLlpin(trimmed)) {
+        const profileRes = await this.getCompanyProfile(trimmed.toUpperCase());
+        if (profileRes.success && profileRes.data) {
+          return {
+            success: true,
+            data: [
+              {
+                cin: profileRes.data.cin,
+                company_name: profileRes.data.company_name,
+                status: profileRes.data.status,
+                company_type: profileRes.data.company_type,
+                roc_state: profileRes.data.roc_state,
+                date_of_incorporation: profileRes.data.date_of_incorporation,
+              },
+            ],
+          };
+        }
+        return {
+          success: false,
+          data: [],
+          error: profileRes.error,
+          isApiKeyMissing: profileRes.isApiKeyMissing,
+        };
+      }
+
       const response = await this._withRetry(() =>
-        this.client.post("/company/search", {
-          query: query.trim(),
-          search_type: isCin ? "cin" : "name",
-          limit: 10,
-        }),
+        this.client.get(`/entities?name=${encodeURIComponent(trimmed)}`),
       );
 
       const rows: any[] =
-        response.data?.data ||
-        response.data?.results ||
+        response.data?.data?.entities ??
+        response.data?.entities ??
+        response.data?.data ??
+        response.data?.results ??
         (Array.isArray(response.data) ? response.data : []);
 
       const data: Probe42SearchResult[] = rows.map((r: any) => ({
-        cin: r.cin ?? r.company_cin ?? "",
-        company_name: r.company_name ?? r.name ?? "",
-        status: r.company_status ?? r.status ?? "unknown",
-        company_type: r.company_type ?? r.company_category,
+        cin: r.cin ?? r.llpin ?? r.company_cin ?? r.id ?? "",
+        company_name: r.legal_name ?? r.company_name ?? r.name ?? "",
+        status: r.efiling_status ?? r.company_status ?? r.status ?? "unknown",
+        company_type: r.company_type ?? r.company_category ?? r.entity_type,
         roc_state: r.roc_state ?? r.roc_code,
         date_of_incorporation:
           r.date_of_incorporation ?? r.incorporation_date,
       }));
 
-      this._log("PROBE42_SEARCH_SUCCESS", { query, count: data.length, latency_ms: Date.now() - t0 });
+      this._log("PROBE42_SEARCH_SUCCESS", { query: trimmed, count: data.length, latency_ms: Date.now() - t0 });
       return { success: true, data };
     } catch (err: any) {
-      return this._handleError<Probe42SearchResponse>(err, "PROBE42_SEARCH_ERROR", { query, latency_ms: Date.now() - t0 });
+      return this._handleError<Probe42SearchResponse>(err, "PROBE42_SEARCH_ERROR", { query: trimmed, latency_ms: Date.now() - t0 });
     }
   }
 
   // ── Company profile ───────────────────────────────────────────────────────
 
   /**
-   * Fetch full company profile by CIN.
-   * Result is cached for 24 hours.
+   * Purpose: Fetch full company/LLP base profile by CIN or LLPIN via Probe42 v1.3.
+   * Inputs: cin - corporate CIN or LLPIN; forceRefresh - bypass 24h cache.
+   * Outputs: Probe42ProfileResponse.
+   * Edge cases: Short-circuits during 401/403 cooldown.
    */
   async getCompanyProfile(
     cin: string,
@@ -179,6 +268,12 @@ class Probe42Service {
   ): Promise<Probe42ProfileResponse> {
     if (!this.available) {
       return this._unavailable<Probe42ProfileResponse>();
+    }
+    if (this._isInCooldown()) {
+      return {
+        success: false,
+        error: "Probe42 circuit breaker open due to recent auth/IP-policy rejection",
+      };
     }
 
     const cacheKey = `probe42:profile:${cin}`;
@@ -192,16 +287,14 @@ class Probe42Service {
 
     const t0 = Date.now();
     try {
-      const response = await this._withRetry(() =>
-        this.client.get(`/company/${encodeURIComponent(cin)}`),
-      );
-      const d: any = response.data?.data ?? response.data;
+      const root: any = await this._fetchBaseDetails(cin, forceRefresh);
+      const d: any = root?.company ?? root?.llp ?? root;
 
       const profile: Probe42CompanyProfile = {
-        cin: d.cin ?? cin,
-        company_name: d.company_name ?? d.name ?? "",
-        status: d.company_status ?? d.status ?? "unknown",
-        company_type: d.company_type ?? d.company_category,
+        cin: d.cin ?? d.llpin ?? cin,
+        company_name: d.legal_name ?? d.company_name ?? d.name ?? "",
+        status: d.efiling_status ?? d.company_status ?? d.status ?? "unknown",
+        company_type: d.company_type ?? d.company_category ?? d.classification,
         roc_state: d.roc_state ?? d.roc_code,
         date_of_incorporation: d.date_of_incorporation ?? d.incorporation_date,
         registered_address: this._stringifyAddress(d.registered_address),
@@ -224,17 +317,21 @@ class Probe42Service {
   // ── Directors ─────────────────────────────────────────────────────────────
 
   /**
-   * Fetch directors for a company by CIN.
-   *
-   * The Probe42 director shape is normalised to the same `CredhiveDirector`
-   * interface so `runDirectorContactPipeline()` works without modification.
-   * Result is cached for 24 hours.
-   *
-   * @param cin  21-character Company Identification Number
+   * Purpose: Fetch directors / authorized signatories for a company or LLP by CIN/LLPIN.
+   * Inputs: cin - 21-character CIN or LLPIN.
+   * Outputs: Probe42DirectorsResponse normalized to CredhiveDirector[].
+   * Edge cases: Reads authorized_signatories from v1.3 base-details first; falls back to /companies/{cin}/directors only if key is absent.
    */
   async getDirectors(cin: string): Promise<Probe42DirectorsResponse> {
     if (!this.available) {
       return this._unavailable<Probe42DirectorsResponse>({ data: [] });
+    }
+    if (this._isInCooldown()) {
+      return {
+        success: false,
+        data: [],
+        error: "Probe42 circuit breaker open due to recent auth/IP-policy rejection",
+      };
     }
 
     const cacheKey = `probe42:directors:${cin}`;
@@ -246,19 +343,36 @@ class Probe42Service {
 
     const t0 = Date.now();
     try {
-      const response = await this._withRetry(() =>
-        this.client.get(`/company/${encodeURIComponent(cin)}/directors`),
-      );
+      const root: any = await this._fetchBaseDetails(cin);
+      let rows: any[] =
+        root?.authorized_signatories ??
+        root?.signatories ??
+        root?.partners ??
+        root?.directors ??
+        [];
 
-      const rows: any[] =
-        response.data?.data?.directors ??
-        response.data?.directors ??
-        response.data?.data ??
-        (Array.isArray(response.data) ? response.data : []);
+      const hasSignatoryKey =
+        root &&
+        typeof root === "object" &&
+        ("authorized_signatories" in root ||
+          "signatories" in root ||
+          "partners" in root ||
+          "directors" in root);
+
+      if (rows.length === 0 && !hasSignatoryKey && !this._isLlpin(cin)) {
+        const response = await this._withRetry(() =>
+          this.client.get(`/companies/${encodeURIComponent(cin)}/directors`),
+        );
+        rows =
+          response.data?.data?.directors ??
+          response.data?.directors ??
+          response.data?.data ??
+          (Array.isArray(response.data) ? response.data : []);
+      }
 
       // Normalise Probe42 fields → CredhiveDirector
-      const directors: CredhiveDirector[] = rows.map((r: any) =>
-        this._normaliseDirector(r),
+      const directors: CredhiveDirector[] = (Array.isArray(rows) ? rows : []).map(
+        (r: any) => this._normaliseDirector(r),
       );
 
       await distributedCache.setJson(cacheKey, directors, CACHE_TTL_S);
@@ -272,8 +386,10 @@ class Probe42Service {
   // ── Financials ────────────────────────────────────────────────────────────
 
   /**
-   * Fetch financial statements (up to 5 years) by CIN.
-   * Result is cached for 24 hours.
+   * Purpose: Fetch financial statements (up to 5 years) by CIN or LLPIN via Probe42 v1.3 comprehensive-details.
+   * Inputs: cin - corporate CIN or LLPIN; forceRefresh - bypass 24h cache.
+   * Outputs: Probe42FinancialsResponse normalized to CredhiveFinancialStatement[].
+   * Edge cases: Short-circuits during 401/403 cooldown.
    */
   async getFinancials(
     cin: string,
@@ -281,6 +397,13 @@ class Probe42Service {
   ): Promise<Probe42FinancialsResponse> {
     if (!this.available) {
       return this._unavailable<Probe42FinancialsResponse>({ data: [] });
+    }
+    if (this._isInCooldown()) {
+      return {
+        success: false,
+        data: [],
+        error: "Probe42 circuit breaker open due to recent auth/IP-policy rejection",
+      };
     }
 
     const cacheKey = `probe42:financials:${cin}`;
@@ -295,14 +418,17 @@ class Probe42Service {
 
     const t0 = Date.now();
     try {
-      const response = await this._withRetry(() =>
-        this.client.get(`/company/${encodeURIComponent(cin)}/financials`),
-      );
+      const normalized = cin.trim().toUpperCase();
+      const endpoint = this._isLlpin(normalized)
+        ? `/llps/${encodeURIComponent(normalized)}/comprehensive-details`
+        : `/companies/${encodeURIComponent(normalized)}/comprehensive-details`;
+      const response = await this._withRetry(() => this.client.get(endpoint));
+      const root: any = response.data?.data ?? response.data;
       const raw: any[] =
-        response.data?.data?.financials ||
-        response.data?.financials ||
-        response.data?.data ||
-        (Array.isArray(response.data) ? response.data : []);
+        root?.financials ??
+        response.data?.data?.financials ??
+        response.data?.financials ??
+        (Array.isArray(root) ? root : []);
 
       const mapped: CredhiveFinancialStatement[] = raw.map((r: any) => ({
         financial_year: r.financial_year || r.fy || r.year || "",
@@ -413,7 +539,7 @@ class Probe42Service {
     return { success: false, error: "PROBE42_API_KEY not configured", isApiKeyMissing: true, ...extra } as T;
   }
 
-  /** Structured error handler — maps HTTP status to clean response */
+  /** Structured error handler — maps HTTP status, IP-whitelist 403, and circuit-breaker cooldown */
   private _handleError<T extends { success: boolean; error?: string; isApiKeyMissing?: boolean }>(
     err: any,
     event: string,
@@ -421,21 +547,36 @@ class Probe42Service {
   ): T {
     const status: number = err?.response?.status ?? 0;
     const isAuth = status === 401 || status === 403;
-    const message: string = isAuth
-      ? "Invalid PROBE42_API_KEY — check your credentials"
-      : (err?.message ?? "Probe42 request failed");
+    const rawMsg = String(err?.response?.data?.Message ?? err?.response?.data?.message ?? "");
+    const isIpPolicyBlock = status === 403 && rawMsg.includes("resource-based policy");
+
+    if (isAuth) {
+      this.cooldownUntil = Date.now() + COOLDOWN_MS;
+    }
+
+    const errorCode = isIpPolicyBlock
+      ? "PROBE42_EGRESS_IP_NOT_WHITELISTED"
+      : isAuth
+        ? "PROBE42_AUTH_FAILED"
+        : "PROBE42_REQUEST_FAILED";
+
+    const message: string = isIpPolicyBlock
+      ? "Probe42 API Gateway rejected egress IP (whitelist required in Probe42 console)"
+      : isAuth
+        ? "Invalid PROBE42_API_KEY — check your credentials"
+        : (err?.message ?? "Probe42 request failed");
 
     logger.error(event, {
       event,
       ...ctx,
       http_status: status || undefined,
-      error_code: isAuth ? "PROBE42_AUTH_FAILED" : "PROBE42_REQUEST_FAILED",
+      error_code: errorCode,
       message,
       retryable: !isAuth,
       status: "error",
     });
 
-    return { success: false, error: message, isApiKeyMissing: isAuth } as T;
+    return { success: false, error: message, isApiKeyMissing: isAuth && !isIpPolicyBlock } as T;
   }
 
   private _log(event: string, ctx: Record<string, unknown>): void {

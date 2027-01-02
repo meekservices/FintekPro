@@ -775,8 +775,12 @@ export function registerAgentCapitalGainPart1Part1Routes(app: Express): void {
 						source: "prospect_wizard",
 						potentialValue: potentialVal,
 						score: tier === "UHNI" ? 95 : 85,
-						notes: pc.investmentGoals ? `Goals: ${pc.investmentGoals}` : "HNI Prospect via Wizard",
-						interest: pc.investmentHorizon ? `Horizon: ${pc.investmentHorizon}` : "",
+						notes: pc.investmentGoals
+							? (/^goals:\s*/i.test(pc.investmentGoals) ? pc.investmentGoals : `Goals: ${pc.investmentGoals}`)
+							: "HNI Prospect via Wizard",
+						interest: pc.investmentHorizon
+							? (/^horizon:\s*/i.test(pc.investmentHorizon) ? pc.investmentHorizon : `Horizon: ${pc.investmentHorizon}`)
+							: "",
 						createdAt: pc.createdAt?.toISOString() || new Date().toISOString(),
 						tags,
 						tier,

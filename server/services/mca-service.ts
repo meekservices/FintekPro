@@ -104,6 +104,22 @@ export interface MCAFetchResult {
 	error?: MCAApiError;
 }
 
+/**
+ * Purpose: Validate whether a string matches a 21-character Indian corporate CIN or 4–5 digit LLPIN.
+ * Inputs: raw - candidate CIN or LLPIN string (nullable).
+ * Outputs: true if valid CIN or LLPIN format, false otherwise.
+ * Edge cases: Trims whitespace and normalizes case before matching.
+ */
+export function isValidCinOrLlpin(raw?: string | null): boolean {
+	if (!raw) return false;
+	const trimmed = raw.trim().toUpperCase();
+	const isCorporateCin =
+		/^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/.test(trimmed) ||
+		(trimmed.length === 21 && /^[A-Z0-9]{21}$/.test(trimmed));
+	const isLlpin = /^[A-Z]{3}-\d{4,5}$/.test(trimmed);
+	return isCorporateCin || isLlpin;
+}
+
 class MCAService {
 	private client: AxiosInstance;
 	private accessToken: string | null = null;
@@ -128,88 +144,59 @@ class MCAService {
 	}
 
 	/**
-	 * Get company master data by CIN or LLPIN
+	 * Purpose: Fetch company master data by CIN or LLPIN using Sandbox.co.in active endpoint.
+	 * Inputs: cin - 21-character corporate CIN or LLPIN (e.g. AAA-1234 / AAA-12345).
+	 * Outputs: Transformed MCACompanyMasterData or null if invalid, missing, or request fails.
+	 * Edge cases: Uses raw JWT Authorization header (no Bearer prefix); returns null directly on 404.
 	 */
 	async getCompanyByCIN(cin: string): Promise<MCACompanyMasterData | null> {
-		if (!cin || (cin.length !== 21 && !/^[A-Z]{3}-\d{4}$/.test(cin))) {
+		if (!isValidCinOrLlpin(cin)) {
 			console.log("[MCA] Invalid CIN/LLPIN format:", cin);
 			return null;
 		}
+		const normalizedCin = cin.trim().toUpperCase();
 
 		try {
 			const token = await this.getAccessToken();
 			const apiKey = getSandboxApiKey();
 			const baseUrl = getSandboxBaseUrl();
 
-			console.log(`[MCA] Fetching company data for CIN: ${cin}`);
+			console.log(`[MCA] Fetching company data for CIN: ${normalizedCin}`);
 
-			// Try modern Sandbox KYC MCA endpoint
-			try {
-				const response = await axios.post(
-					`${baseUrl}/kyc/mca/company/master-data`,
-					{ cin },
-					{
-						headers: {
-							Authorization: token,
-							"x-api-key": apiKey,
-							"x-api-version": "1.0.0",
-							"Content-Type": "application/json",
-						},
-						timeout: 25000,
-					},
-				);
-
-				if (response.data?.code === 200 && response.data?.data) {
-					const payloadData = response.data.data;
-					const nestedMaster =
-						payloadData?.company_master_data ||
-						payloadData?.llp_master_data ||
-						payloadData?.master_data ||
-						payloadData;
-					return this.transformMCAResponse(nestedMaster, payloadData);
-				}
-			} catch (modernErr: any) {
-				if (modernErr.response?.status !== 404 && modernErr.response?.data?.code !== 404) {
-					console.warn(
-						`[MCA] Modern KYC endpoint notice: ${modernErr.response?.data?.message || modernErr.message}`,
-					);
-				}
-			}
-
-			// Fallback to legacy endpoint
-			const response = await this.client.post(
-				"/mca/company/master-data/search",
-				{
-					"@entity": "in.co.sandbox.kyc.mca.master_data.request",
-					id: cin,
-					consent: "y",
-					reason: "for KYC and financial analysis",
-				},
+			const response = await axios.post(
+				`${baseUrl}/kyc/mca/company/master-data`,
+				{ cin: normalizedCin },
 				{
 					headers: {
-						Authorization: `Bearer ${token}`,
+						Authorization: token,
 						"x-api-key": apiKey,
 						"x-api-version": "1.0.0",
 						"Content-Type": "application/json",
 					},
+					timeout: 25000,
 				},
 			);
 
-			if (
-				response.data?.code === 200 &&
-				(response.data?.data?.company_master_data ||
-					response.data?.data?.llp_master_data)
-			) {
-				const data = response.data.data;
-				const masterData =
-					data.company_master_data || data.llp_master_data;
-
-				return this.transformMCAResponse(masterData, data);
+			if (response.data?.code === 200 && response.data?.data) {
+				const payloadData = response.data.data;
+				const nestedMaster =
+					payloadData?.company_master_data ||
+					payloadData?.llp_master_data ||
+					payloadData?.master_data ||
+					payloadData;
+				return this.transformMCAResponse(nestedMaster, payloadData);
 			}
 
-			console.log("[MCA] No data found for CIN:", cin);
+			console.log(`[MCA] Company master data not found for CIN: ${normalizedCin}`);
 			return null;
 		} catch (error: any) {
+			if (
+				error.response?.status === 404 ||
+				error.response?.data?.code === 404
+			) {
+				console.log(`[MCA] Company master data not found for CIN: ${normalizedCin}`);
+				return null;
+			}
 			console.error(
 				"[MCA] Error fetching company:",
 				error.response?.data || error.message,
@@ -219,22 +206,25 @@ class MCAService {
 	}
 
 	/**
-	 * Get company master data by CIN with detailed error information
-	 * Returns structured result with success/failure details for UI display
+	 * Purpose: Fetch company master data by CIN or LLPIN with structured error metadata for UI display.
+	 * Inputs: cin - 21-character corporate CIN or LLPIN (e.g. AAA-1234 / AAA-12345).
+	 * Outputs: MCAFetchResult with transformed data or MCAApiError details.
+	 * Edge cases: Calls active POST /kyc/mca/company/master-data with raw JWT Authorization header.
 	 */
 	async getCompanyByCINWithDetails(cin: string): Promise<MCAFetchResult> {
-		if (!cin || cin.length !== 21) {
+		if (!isValidCinOrLlpin(cin)) {
 			return {
 				success: false,
 				error: {
 					code: 400,
-					message: "Invalid CIN format",
+					message: "Invalid CIN/LLPIN format",
 					troubleshooting:
-						"CIN must be exactly 21 characters in the format: U12345AB1234ABC123456",
+						"Provide a 21-character corporate CIN (e.g. U12345AB1234ABC123456) or an LLPIN (e.g. AAA-1234 or AAA-12345).",
 					isRetryable: false,
 				},
 			};
 		}
+		const normalizedCin = cin.trim().toUpperCase();
 
 		const apiKey = getSandboxApiKey();
 		const apiSecret = getSandboxApiSecret();
@@ -254,37 +244,35 @@ class MCAService {
 
 		try {
 			const token = await this.getAccessToken();
+			const baseUrl = getSandboxBaseUrl();
 
-			console.log(`[MCA] Fetching company data for CIN: ${cin}`);
+			console.log(`[MCA] Fetching company data for CIN: ${normalizedCin}`);
 
-			const response = await this.client.post(
-				"/mca/company/master-data/search",
-				{
-					"@entity": "in.co.sandbox.kyc.mca.master_data.request",
-					id: cin,
-					consent: "y",
-					reason: "for KYC and financial analysis",
-				},
+			const response = await axios.post(
+				`${baseUrl}/kyc/mca/company/master-data`,
+				{ cin: normalizedCin },
 				{
 					headers: {
-						Authorization: `Bearer ${token}`,
+						Authorization: token,
 						"x-api-key": apiKey,
 						"x-api-version": "1.0.0",
 						"Content-Type": "application/json",
 					},
+					timeout: 25000,
 				},
 			);
 
-			if (
-				response.data?.code === 200 &&
-				response.data?.data?.company_master_data
-			) {
-				const data = response.data.data;
-				const masterData = data.company_master_data;
+			if (response.data?.code === 200 && response.data?.data) {
+				const payloadData = response.data.data;
+				const nestedMaster =
+					payloadData?.company_master_data ||
+					payloadData?.llp_master_data ||
+					payloadData?.master_data ||
+					payloadData;
 
 				return {
 					success: true,
-					data: this.transformMCAResponse(masterData, data),
+					data: this.transformMCAResponse(nestedMaster, payloadData),
 				};
 			}
 
@@ -454,17 +442,27 @@ class MCAService {
 				masterData.company_status ||
 				masterData["company_status(for_efiling)"] ||
 				"Active",
-			companyCategory: masterData.company_category || "",
+			companyCategory:
+				masterData.company_category || masterData.category || "",
 			companySubcategory:
 				masterData.company_sub_category || masterData.company_subcategory || "",
-			classOfCompany: masterData.company_class || masterData.class_of_company || "",
+			classOfCompany:
+				masterData.company_class ||
+				masterData.class_of_company ||
+				masterData.class ||
+				"",
 			dateOfIncorporation:
-				masterData.company_registration_date || parseDate(masterData.date_of_incorporation),
+				masterData.company_registration_date ||
+				masterData.date_of_registration ||
+				parseDate(masterData.date_of_incorporation),
 			rocCode: masterData.company_roc_code || masterData.roc_code || "",
 			registeredAddress:
-				masterData.registered_office_address || masterData.registered_address || "",
+				masterData.registered_office_address ||
+				masterData.registered_address ||
+				"",
 			emailId:
 				masterData.email_id ||
+				masterData.email_addr ||
 				masterData.email ||
 				masterData.company_email ||
 				fullData?.company_master_data?.email_id ||
@@ -481,8 +479,14 @@ class MCAService {
 			whetherListedOrNot:
 				masterData.listing_status || masterData.whether_listed_or_not || "Unlisted",
 			suspendedAtStockExchange: masterData.suspended_at_stock_exchange || "-",
-			dateOfLastAgm: parseDate(masterData.date_of_last_agm),
-			dateOfBalanceSheet: parseDate(masterData.date_of_balance_sheet),
+			dateOfLastAgm: parseDate(
+				masterData.date_of_last_agm ||
+					masterData.last_annual_general_meeting_date,
+			),
+			dateOfBalanceSheet: parseDate(
+				masterData.date_of_balance_sheet ||
+					masterData.last_balance_sheet_date,
+			),
 			activeCompliance: masterData.active_compliance || "",
 			rdRegion: masterData.rd_region,
 			directors,
@@ -494,53 +498,21 @@ class MCAService {
 	}
 
 	/**
-	 * Get director master data by DIN
+	 * Purpose: Lookup director details by DIN.
+	 * Inputs: din - 7 or 8 digit Director Identification Number.
+	 * Outputs: null (Sandbox.co.in officially discontinued the Director Master Data endpoint).
+	 * Edge cases: Skips HTTP call cleanly so callers do not incur guaranteed 404 failures.
 	 */
 	async getDirectorByDIN(din: string): Promise<MCADirector | null> {
-		if (!din || din.length < 7) {
+		if (!din || !/^\d{7,8}$/.test(din.trim())) {
 			console.log("[MCA] Invalid DIN format:", din);
 			return null;
 		}
 
-		try {
-			const token = await this.getAccessToken();
-
-			console.log(`[MCA] Fetching director data for DIN: ${din}`);
-
-			const response = await this.client.post(
-				"/mca/director/master-data/search",
-				{
-					"@entity": "in.co.sandbox.kyc.mca.master_data.request",
-					id: din,
-					consent: "y",
-					reason: "for KYC verification",
-				},
-				{
-					headers: {
-						Authorization: `Bearer ${token}`,
-						"Content-Type": "application/json",
-					},
-				},
-			);
-
-			if (response.data?.code === 200 && response.data?.data) {
-				const data = response.data.data;
-				return {
-					din: data.din || din,
-					name: data.name || "",
-					designation: data.designation || "",
-					beginDate: "",
-				};
-			}
-
-			return null;
-		} catch (error: any) {
-			console.error(
-				"[MCA] Error fetching director:",
-				error.response?.data || error.message,
-			);
-			return null;
-		}
+		console.log(
+			"[MCA] Sandbox Director Master Data endpoint is discontinued by Sandbox.co.in; skipping HTTP lookup for DIN",
+		);
+		return null;
 	}
 
 	/**
@@ -551,12 +523,26 @@ class MCAService {
 	}
 
 	/**
-	 * Search for company CIN by company name
-	 * Used when we have ISIN but not CIN - searches MCA database by name
+	 * Purpose: Search for company CINs by company name using Sandbox.co.in active endpoint.
+	 * Inputs: companyName - raw company name string.
+	 * Outputs: Matching MCASearchResult array (empty array when < 3 chars, 404 miss, or error).
+	 * Edge cases: Replaces punctuation with spaces and collapses whitespace to avoid double-space misses;
+	 *             uses raw JWT Authorization header (no Bearer prefix) and skips decommissioned legacy POST fallback.
 	 */
 	async searchCompanyByName(companyName: string): Promise<MCASearchResult[]> {
-		if (!companyName || companyName.length < 3) {
+		if (!companyName || companyName.trim().length < 3) {
 			console.log("[MCA] Company name too short for search:", companyName);
+			return [];
+		}
+
+		const searchName = companyName
+			.replace(/\b(Pvt\.?\s*Ltd\.?|Private\s*Limited|Limited|Ltd\.?|LLP)\b\.?$/i, "")
+			.replace(/[^\w\s]/g, " ")
+			.replace(/\s+/g, " ")
+			.trim();
+
+		if (searchName.length < 3) {
+			console.log("[MCA] Cleaned company name too short for search:", companyName);
 			return [];
 		}
 
@@ -565,89 +551,58 @@ class MCAService {
 			const apiKey = getSandboxApiKey();
 			const baseUrl = getSandboxBaseUrl();
 
-			// Clean up company name for search
-			const searchName = companyName
-				.replace(/\s+(Ltd|Limited|Pvt|Private|LLP)\.?$/i, "")
-				.replace(/[^\w\s]/g, "")
-				.trim();
-
 			console.log(`[MCA] Searching companies by name: "${searchName}"`);
 
-			// Try modern Sandbox KYC search endpoint (GET)
-			try {
-				const response = await axios.get(
-					`${baseUrl}/kyc/mca/company/master-data/search?company_name=${encodeURIComponent(searchName)}&limit=5`,
-					{
-						headers: {
-							Authorization: token,
-							"x-api-key": apiKey,
-							"x-api-version": "1.0.0",
-							Accept: "application/json",
-						},
-						timeout: 20000,
-					},
-				);
-
-				if (response.data?.code === 200 && response.data?.data?.records) {
-					const records = response.data.data.records;
-					console.log(
-						`[MCA] Found ${records.length} companies matching "${searchName}" via modern Sandbox API`,
-					);
-
-					return records.map((r: any) => ({
-						cin: r.cin || r.CIN || "",
-						name: r.company_name || r.name || "",
-						status: r.company_status || r.status || "Active",
-						category: r.company_category || "",
-						authorizedCapital: Number.parseFloat(r.authorized_capital) || 0,
-						paidUpCapital: Number.parseFloat(r.paidup_capital || r.paid_up_capital) || 0,
-						dateOfIncorporation: r.company_registration_date || r.date_of_incorporation || "",
-					}));
-				}
-			} catch (searchErr: any) {
-				console.warn(
-					`[MCA] Modern search error: ${searchErr.response?.data?.message || searchErr.message}, falling back to legacy...`,
-				);
-			}
-
-			// Fallback: Legacy POST /mca/company/search
-			const response = await this.client.post(
-				"/mca/company/search",
-				{
-					"@entity": "in.co.sandbox.kyc.mca.search.request",
-					company_name: searchName,
-					consent: "y",
-					reason: "for company identification and KYC",
-				},
+			const response = await axios.get(
+				`${baseUrl}/kyc/mca/company/master-data/search?company_name=${encodeURIComponent(searchName)}&limit=5`,
 				{
 					headers: {
-						Authorization: `Bearer ${token}`,
+						Authorization: token,
 						"x-api-key": apiKey,
-						"Content-Type": "application/json",
+						"x-api-version": "1.0.0",
+						Accept: "application/json",
 					},
+					timeout: 20000,
 				},
 			);
 
-			if (response.data?.code === 200 && response.data?.data?.companies) {
-				const companies = response.data.data.companies;
+			const records = Array.isArray(response.data?.data?.records)
+				? response.data.data.records
+				: Array.isArray(response.data?.data)
+					? response.data.data
+					: [];
+
+			if (response.data?.code === 200 && records.length > 0) {
 				console.log(
-					`[MCA] Found ${companies.length} companies matching "${searchName}" via legacy MCA API`,
+					`[MCA] Found ${records.length} companies matching "${searchName}" via Sandbox API`,
 				);
 
-				return companies.map((c: any) => ({
-					cin: c.cin || c.CIN || "",
-					name: c.company_name || c.name || "",
-					status: c.company_status || c.status || "",
-					category: c.company_category || "",
-					authorizedCapital: Number.parseFloat(c.authorized_capital) || 0,
-					paidUpCapital: Number.parseFloat(c.paid_up_capital) || 0,
-					dateOfIncorporation: c.date_of_incorporation || "",
+				return records.map((r: any) => ({
+					cin: r.cin || r.CIN || "",
+					name: r.company_name || r.name || "",
+					status: r.company_status || r.status || "Active",
+					category: r.company_category || r.category || "",
+					authorizedCapital: Number.parseFloat(r.authorized_capital) || 0,
+					paidUpCapital:
+						Number.parseFloat(r.paidup_capital || r.paid_up_capital) || 0,
+					dateOfIncorporation:
+						r.company_registration_date ||
+						r.date_of_registration ||
+						r.date_of_incorporation ||
+						"",
 				}));
 			}
 
 			console.log("[MCA] No companies found for:", searchName);
 			return [];
 		} catch (error: any) {
+			if (
+				error.response?.status === 404 ||
+				error.response?.data?.code === 404
+			) {
+				console.log("[MCA] No companies found for:", searchName);
+				return [];
+			}
 			console.error(
 				"[MCA] Error searching companies:",
 				error.response?.data || error.message,

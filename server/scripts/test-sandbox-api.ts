@@ -245,20 +245,17 @@ async function runAllTests(): Promise<void> {
 	// 3. MCA Service Endpoints
 	console.log("\n\n========== MCA SERVICE ENDPOINTS ==========");
 
-	// MCA Master Data Search (mca-service.ts)
+	// MCA Master Data (mca-service.ts)
 	await testEndpoint({
 		name: "MCA Company Master Data",
 		service: "mca-service",
-		endpoint: "/mca/company/master-data/search",
+		endpoint: "/kyc/mca/company/master-data",
 		method: "POST",
 		body: {
-			"@entity": "in.co.sandbox.kyc.mca.master_data.request",
-			id: "U72200TN2004PTC053454",
-			consent: "y",
-			reason: "for KYC and financial analysis",
+			cin: "L85110KA1981PLC013115",
 		},
 		headers: { "x-api-version": "1.0.0" },
-		expectError: true,
+		expectError: false,
 	});
 
 	// 4. Capital Gains Service Endpoints

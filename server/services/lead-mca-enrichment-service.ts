@@ -19,7 +19,13 @@
 
 import { db } from "../db";
 import { prospectLeads } from "@shared/schema/crm";
-import { unlistedCompanies, companyFinancials } from "@shared/schema";
+import {
+	unlistedCompanies,
+	companyFinancials,
+	mcaCompanyMaster,
+	mcaDirectors,
+	mcaDirectorCompanyMap,
+} from "@shared/schema";
 import { eq, ilike, or, and, isNull } from "drizzle-orm";
 import { credhiveService } from "./credhive-service";
 import { probe42Service } from "./probe42-service";
@@ -283,6 +289,7 @@ class LeadMcaEnrichmentService {
 		let discoveredDirectorName: string | null = null;
 		let discoveredDirectorDesignation: string | null = null;
 		let discoveredDirectorDin: string | null = null;
+		let discoveredWebsite: string | null = lead.website || null;
 
 		const captureDirectorContacts = (dirList: unknown) => {
 			if (!Array.isArray(dirList)) return;
@@ -487,6 +494,93 @@ class LeadMcaEnrichmentService {
 					// safe fallback
 				}
 			}
+
+			// 2e. Fallback to internal PostgreSQL MCA cache (mca_company_master, mca_directors, unlisted_companies)
+			if (
+				resolvedCin.length <= 21 &&
+				(!discoveredCompanyEmail || !directors || !paidUpCapital || !discoveredWebsite)
+			) {
+				try {
+					const [mcaRow] = await db
+						.select({
+							email: mcaCompanyMaster.email,
+							paidUpCapital: mcaCompanyMaster.paidUpCapital,
+							authorizedCapital: mcaCompanyMaster.authorizedCapital,
+							companyStatus: mcaCompanyMaster.companyStatus,
+							companyClass: mcaCompanyMaster.companyClass,
+						})
+						.from(mcaCompanyMaster)
+						.where(eq(mcaCompanyMaster.cin, resolvedCin))
+						.limit(1);
+
+					if (mcaRow) {
+						sourcesUsed.push("internal_mca_cache");
+						if (!discoveredCompanyEmail) {
+							discoveredCompanyEmail = normalizeEmailAddress(mcaRow.email);
+						}
+						if (!paidUpCapital && mcaRow.paidUpCapital) {
+							paidUpCapital = String(mcaRow.paidUpCapital);
+						}
+						if (!authorizedCapital && mcaRow.authorizedCapital) {
+							authorizedCapital = String(mcaRow.authorizedCapital);
+						}
+						if (!companyStatus && mcaRow.companyStatus) {
+							companyStatus = mcaRow.companyStatus;
+						}
+						if (!companyType && mcaRow.companyClass) {
+							companyType = mcaRow.companyClass;
+						}
+					}
+
+					const cachedDirectors = await db
+						.select({
+							din: mcaDirectors.din,
+							name: mcaDirectors.name,
+							designation: mcaDirectorCompanyMap.designation,
+							email: mcaDirectors.email,
+						})
+						.from(mcaDirectorCompanyMap)
+						.innerJoin(
+							mcaDirectors,
+							eq(mcaDirectorCompanyMap.din, mcaDirectors.din),
+						)
+						.where(eq(mcaDirectorCompanyMap.cin, resolvedCin))
+						.limit(20);
+
+					if (cachedDirectors.length > 0) {
+						sourcesUsed.push("internal_mca_directors");
+						if (!directors) {
+							directors = cachedDirectors;
+						}
+						captureDirectorContacts(cachedDirectors);
+					}
+
+					const [unlistedRow] = await db
+						.select({
+							website: unlistedCompanies.website,
+							directors: unlistedCompanies.directors,
+						})
+						.from(unlistedCompanies)
+						.where(eq(unlistedCompanies.cin, resolvedCin))
+						.limit(1);
+
+					if (unlistedRow) {
+						if (!discoveredWebsite && unlistedRow.website) {
+							discoveredWebsite = unlistedRow.website;
+						}
+						if (Array.isArray(unlistedRow.directors) && unlistedRow.directors.length > 0) {
+							if (!directors) {
+								directors = unlistedRow.directors;
+							}
+							captureDirectorContacts(unlistedRow.directors);
+						}
+					}
+				} catch (err: unknown) {
+					logger.warn(
+						`[LeadMcaEnrichment] Internal MCA cache lookup error for ${resolvedCin}: ${err instanceof Error ? err.message : String(err)}`,
+					);
+				}
+			}
 		}
 
 		// Step 3: Preserve existing valid contacts and backfill missing email/mobile/director fields
@@ -589,6 +683,7 @@ class LeadMcaEnrichmentService {
 			.set({
 				cin: resolvedCin || lead.cin,
 				registrationNumber: resolvedCin || lead.registrationNumber,
+				website: discoveredWebsite || lead.website,
 				primaryEmail: finalPrimaryEmail,
 				primaryMobile: finalPrimaryMobile,
 				primaryContactName: finalContactName,
