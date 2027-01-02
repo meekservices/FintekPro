@@ -3,6 +3,7 @@ import { requireAgentPortal } from "../middleware/roleMiddleware";
 import multer from "multer";
 import { db } from "../db";
 import { ProposalOrchestrator } from "../services/proposal-orchestrator";
+import { unifiedAudienceService } from "../services/unified-audience-service";
 import {
 	advisorySessions,
 	suitabilityChecks,
@@ -302,266 +303,47 @@ export function registerAgentAdvisoryPart1Routes(app: Express) {
 				const agentId = (req.user as any).id;
 				const includeProspects = req.query.includeProspects !== "false"; // Include by default
 
-				// Fetch registered clients from clientAgentRelationships
-				const registeredClients = await db
-					.select({
-						id: users.id,
-						uuid: users.id,
-						firstName: users.firstName,
-						lastName: users.lastName,
-						email: users.email,
-						mobile: users.mobile,
-						kycStatus: sql<string>`COALESCE(${users.kycStatus}, 'pending')`,
-						riskProfile: sql<string>`COALESCE(${users.riskTolerance}, 'moderate')`,
-						createdAt: users.createdAt,
-						relationshipType: clientAgentRelationships.relationshipType,
-						relationshipStatus: clientAgentRelationships.isActive,
-					})
-					.from(clientAgentRelationships)
-					.innerJoin(users, eq(users.id, clientAgentRelationships.clientId))
-					.where(
-						and(
-							eq(clientAgentRelationships.agentId, agentId),
-							eq(clientAgentRelationships.isActive, true),
-						),
-					)
-					.orderBy(desc(users.createdAt))
-					.limit(100);
+				const unified = await unifiedAudienceService.getAgentAudience(agentId, {
+					includeProspects,
+					includeProposals: false,
+					enrichPortfolioAndKyc: false,
+				});
 
-				// Format registered clients
-				const formattedClients = registeredClients.map((c) => ({
-					...c,
-					mobile: c.mobile || "",
-					phone: c.mobile || "",
-					email: c.email || "",
-					panNumber: "",
-					isActive: true,
-					isProspect: false,
-					clientCategory: "retail",
-					prospectState: "client",
-					clientType: "registered",
-					source: "registered",
+				const allClients = unified.map((m) => ({
+					id: m.id,
+					uuid: m.id,
+					firstName: m.firstName,
+					lastName: m.lastName,
+					email: m.email,
+					mobile: m.phone,
+					phone: m.phone,
+					panNumber: m.pan,
+					kycStatus: m.kycStatus,
+					riskProfile: m.riskProfile,
+					clientCategory: m.clientCategory,
+					totalPortfolioValue: m.totalPortfolioValue,
+					createdAt: m.createdAt,
+					isActive: m.isActive,
+					relationshipType:
+						m.origin === "client"
+							? "primary"
+							: m.origin === "prospect_client"
+								? "prospect"
+								: "lead",
+					relationshipStatus: m.status,
+					isProspect: m.isProspect,
+					prospectState:
+						m.origin === "client"
+							? "client"
+							: m.origin === "prospect_lead"
+								? "lead"
+								: m.status,
+					clientType: m.clientType,
+					companyName: m.companyName,
+					leadQuality: m.leadQuality,
+					source: m.source,
+					score: m.score,
 				}));
-
-				let allClients: any[] = [...formattedClients];
-
-				if (includeProspects) {
-					const seenPhones = new Set<string>();
-					const seenEmails = new Set<string>();
-					const seenNames = new Set<string>();
-
-					const normalizePhone = (ph?: string | null) => {
-						if (!ph || ph.startsWith("+XXXX")) return "";
-						const digits = ph.replace(/\D/g, "");
-						return digits.length >= 10 ? digits.slice(-10) : "";
-					};
-					const normalizeEmail = (em?: string | null) =>
-						(em || "").trim().toLowerCase();
-					const normalizeName = (nm?: string | null) =>
-						(nm || "").trim().toLowerCase();
-
-					const registerKeys = (
-						ph?: string | null,
-						em?: string | null,
-						nm?: string | null,
-					) => {
-						const pKey = normalizePhone(ph);
-						const eKey = normalizeEmail(em);
-						const nKey = normalizeName(nm);
-						if (pKey) seenPhones.add(pKey);
-						if (eKey) seenEmails.add(eKey);
-						if (nKey) seenNames.add(nKey);
-					};
-					const hasSeen = (
-						ph?: string | null,
-						em?: string | null,
-						nm?: string | null,
-					) => {
-						const pKey = normalizePhone(ph);
-						const eKey = normalizeEmail(em);
-						const nKey = normalizeName(nm);
-						return (
-							(!!pKey && seenPhones.has(pKey)) ||
-							(!!eKey && seenEmails.has(eKey)) ||
-							(!!nKey && seenNames.has(nKey))
-						);
-					};
-
-					for (const c of formattedClients) {
-						registerKeys(
-							c.mobile,
-							c.email,
-							`${c.firstName || ""} ${c.lastName || ""}`.trim(),
-						);
-					}
-
-					const [manualLeads, prospects, leads] = await Promise.all([
-						db
-							.select({
-								id: agentLeads.id,
-								name: agentLeads.name,
-								email: agentLeads.email,
-								phone: agentLeads.phone,
-								stage: agentLeads.stage,
-								source: agentLeads.source,
-								potentialValue: agentLeads.potentialValue,
-								score: agentLeads.score,
-								createdAt: agentLeads.createdAt,
-							})
-							.from(agentLeads)
-							.where(eq(agentLeads.agentId, agentId))
-							.orderBy(desc(agentLeads.createdAt))
-							.limit(500),
-						db
-							.select({
-								id: prospectClients.id,
-								name: prospectClients.name,
-								email: prospectClients.email,
-								mobile: prospectClients.mobile,
-								pan: prospectClients.pan,
-								clientType: prospectClients.clientType,
-								state: prospectClients.state,
-								indicativeRiskProfile: prospectClients.indicativeRiskProfile,
-								createdAt: prospectClients.createdAt,
-							})
-							.from(prospectClients)
-							.where(eq(prospectClients.agentId, agentId))
-							.orderBy(desc(prospectClients.createdAt))
-							.limit(500),
-						db
-							.select({
-								id: prospectLeads.id,
-								companyName: prospectLeads.companyName,
-								contactName: prospectLeads.companyName,
-								contactEmail: prospectLeads.primaryEmail,
-								contactPhone: prospectLeads.primaryMobile,
-								status: prospectLeads.status,
-								leadQuality: prospectLeads.leadQuality,
-								source: prospectLeads.source,
-								createdAt: prospectLeads.createdAt,
-							})
-							.from(prospectLeads)
-							.where(eq(prospectLeads.assignedTo, agentId))
-							.orderBy(desc(prospectLeads.createdAt))
-							.limit(500),
-					]);
-
-					// 1. Hand-picked / manual / referral agent leads first (preserve distinct family members sharing a phone)
-					const formattedAgentLeads: any[] = [];
-					for (const l of manualLeads) {
-						const nameKey = normalizeName(l.name);
-						if (nameKey && seenNames.has(nameKey)) continue;
-						registerKeys(l.phone, l.email, l.name);
-						const nameParts = (l.name || "").trim().split(/\s+/);
-						const firstName = nameParts[0] || l.name || "Lead";
-						const lastName = nameParts.slice(1).join(" ") || "";
-						const potVal = Number(l.potentialValue) || 0;
-						formattedAgentLeads.push({
-							id: l.id,
-							uuid: l.id,
-							firstName,
-							lastName,
-							email: l.email || "",
-							mobile: l.phone || "",
-							phone: l.phone || "",
-							panNumber: "",
-							kycStatus: "pending",
-							riskProfile: "moderate",
-							clientCategory: potVal >= 5000000 ? "hni" : "retail",
-							totalPortfolioValue: potVal,
-							createdAt: l.createdAt,
-							isActive: true,
-							relationshipType: "lead",
-							relationshipStatus: l.stage || "new",
-							isProspect: true,
-							prospectState: l.stage || "new",
-							clientType: "individual",
-							source: l.source || "manual",
-							score: l.score ?? 50,
-						});
-					}
-
-					// 2. Individual prospects from prospectClients table (deduplicated)
-					const formattedProspects: any[] = [];
-					for (const p of prospects) {
-						if (hasSeen(p.mobile, p.email, p.name)) continue;
-						registerKeys(p.mobile, p.email, p.name);
-						const nameParts = (p.name || "").trim().split(/\s+/);
-						const firstName = nameParts[0] || "";
-						const lastName = nameParts.slice(1).join(" ") || "";
-						formattedProspects.push({
-							id: p.id,
-							uuid: p.id,
-							firstName,
-							lastName,
-							email: p.email || "",
-							mobile: p.mobile || "",
-							phone: p.mobile || "",
-							panNumber: p.pan || "",
-							kycStatus: "pending",
-							riskProfile: p.indicativeRiskProfile || "moderate",
-							clientCategory: "retail",
-							totalPortfolioValue: 0,
-							createdAt: p.createdAt,
-							isActive: true,
-							relationshipType: "prospect",
-							relationshipStatus: "active",
-							isProspect: true,
-							prospectState: p.state || "prospect",
-							clientType: p.clientType || "individual",
-							source: "prospect_wizard",
-						});
-					}
-
-					// 3. Assigned B2B leads from prospectLeads table (deduplicated)
-					const formattedLeads: any[] = [];
-					for (const l of leads) {
-						const displayName = l.contactName || l.companyName || "";
-						if (hasSeen(l.contactPhone, l.contactEmail, displayName)) continue;
-						registerKeys(l.contactPhone, l.contactEmail, displayName);
-						const nameParts = displayName.trim().split(/\s+/);
-						const firstName = nameParts[0] || l.companyName || "Lead";
-						const lastName = nameParts.slice(1).join(" ") || "";
-						formattedLeads.push({
-							id: l.id,
-							uuid: l.id,
-							firstName,
-							lastName,
-							email: l.contactEmail || "",
-							mobile: l.contactPhone || "",
-							phone: l.contactPhone || "",
-							panNumber: "",
-							kycStatus: "pending",
-							riskProfile: "moderate",
-							clientCategory: "corporate",
-							totalPortfolioValue: 0,
-							createdAt: l.createdAt,
-							isActive: true,
-							relationshipType: "lead",
-							relationshipStatus: l.status || "new",
-							isProspect: true,
-							prospectState: "lead",
-							clientType: "b2b",
-							companyName: l.companyName,
-							leadQuality: l.leadQuality,
-							source: l.source || "credhive_mca",
-						});
-					}
-
-					allClients = [
-						...formattedClients,
-						...formattedAgentLeads,
-						...formattedProspects,
-						...formattedLeads,
-					];
-
-					// Sort by createdAt descending to show most recent first
-					allClients.sort((a, b) => {
-						const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-						const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-						return dateB - dateA;
-					});
-				}
 
 				await logAgentAction({
 					agentId,

@@ -3012,198 +3012,25 @@ export function registerMarketingRoutes(app: Express) {
 				}
 
 				const agentId = req.user.id;
-
-				// 1. Registered clients + ALL lead/prospect tables backing Partner Portal
-				const [
-					directClients,
-					relationshipRows,
-					standardLeads,
-					proposalRows,
-					assignedLeads,
-					ownProspects,
-				] = await Promise.all([
-					db
-						.select({
-							id: users.id,
-							firstName: users.firstName,
-							lastName: users.lastName,
-							email: users.email,
-							mobile: users.mobile,
-							marketingConsent: users.marketingConsent,
-						})
-						.from(users)
-						.where(eq(users.agentId, agentId))
-						.limit(500),
-					db
-						.select({ clientId: clientAgentRelationships.clientId })
-						.from(clientAgentRelationships)
-						.where(eq(clientAgentRelationships.agentId, agentId))
-						.limit(500),
-					db
-						.select({
-							id: agentLeads.id,
-							name: agentLeads.name,
-							email: agentLeads.email,
-							phone: agentLeads.phone,
-							stage: agentLeads.stage,
-						})
-						.from(agentLeads)
-						.where(eq(agentLeads.agentId, agentId))
-						.limit(500),
-					db
-						.select({
-							id: prospectProposals.id,
-							prospectName: prospectProposals.prospectName,
-							prospectEmail: prospectProposals.prospectEmail,
-							prospectMobile: prospectProposals.prospectMobile,
-							status: prospectProposals.status,
-						})
-						.from(prospectProposals)
-						.where(eq(prospectProposals.agentId, agentId))
-						.limit(500),
-					db
-						.select({
-							id: prospectLeads.id,
-							companyName: prospectLeads.companyName,
-							primaryEmail: prospectLeads.primaryEmail,
-							primaryMobile: prospectLeads.primaryMobile,
-							status: prospectLeads.status,
-						})
-						.from(prospectLeads)
-						.where(eq(prospectLeads.assignedTo, agentId))
-						.limit(500),
-					db
-						.select({
-							id: prospectClients.id,
-							name: prospectClients.name,
-							email: prospectClients.email,
-							mobile: prospectClients.mobile,
-							state: prospectClients.state,
-						})
-						.from(prospectClients)
-						.where(eq(prospectClients.agentId, agentId))
-						.limit(500),
-				]);
-
-				const relClientIds = Array.from(
-					new Set(relationshipRows.map((r) => r.clientId).filter(Boolean)),
+				const { unifiedAudienceService } = await import(
+					"./services/unified-audience-service"
 				);
-				const relClients =
-					relClientIds.length > 0
-						? await db
-								.select({
-									id: users.id,
-									firstName: users.firstName,
-									lastName: users.lastName,
-									email: users.email,
-									mobile: users.mobile,
-									marketingConsent: users.marketingConsent,
-								})
-								.from(users)
-								.where(inArray(users.id, relClientIds))
-						: [];
+				const unified = await unifiedAudienceService.getAgentAudience(agentId, {
+					includeProspects: true,
+					includeProposals: true,
+					respectRegisteredOptOut: true,
+				});
 
-				// Merge & deduplicate registered users (respecting explicit opt-outs)
-				const registeredMap = new Map<string, (typeof directClients)[number]>();
-				for (const u of [...directClients, ...relClients]) {
-					if (u.marketingConsent === false) continue;
-					registeredMap.set(u.id, u);
-				}
-
-				const raw = [
-					...Array.from(registeredMap.values()).map((u) => ({
-						id: u.id,
-						name:
-							[u.firstName, u.lastName].filter(Boolean).join(" ").trim() ||
-							u.email ||
-							"Valued Client",
-						email: u.email || null,
-						phone: u.mobile || null,
-						status: "active",
-						source: "client" as const,
+				res.json(
+					unified.map((m) => ({
+						id: m.id,
+						name: m.name,
+						email: m.email || null,
+						phone: m.phone || null,
+						status: m.status,
+						source: m.origin === "client" ? ("client" as const) : ("prospect" as const),
 					})),
-					...standardLeads.map((l) => ({
-						id: l.id,
-						name: l.name || "",
-						email: l.email || null,
-						phone: l.phone || null,
-						status: l.stage || "prospect",
-						source: "prospect" as const,
-						isAgentLead: true,
-					})),
-					...ownProspects.map((p) => ({
-						id: p.id,
-						name: p.name || "",
-						email: p.email || null,
-						phone: p.mobile || null,
-						status: p.state || "prospect",
-						source: "prospect" as const,
-						isAgentLead: false,
-					})),
-					...assignedLeads.map((p) => ({
-						id: p.id,
-						name: p.companyName || "",
-						email: p.primaryEmail || null,
-						phone: p.primaryMobile || null,
-						status: p.status || "active",
-						source: "prospect" as const,
-						isAgentLead: false,
-					})),
-					...proposalRows.map((p) => ({
-						id: p.id,
-						name: p.prospectName || "",
-						email: p.prospectEmail || null,
-						phone: p.prospectMobile || null,
-						status: p.status || "prospect",
-						source: "prospect" as const,
-						isAgentLead: false,
-					})),
-				];
-
-				// Deduplicate by normalized phone, email, and name — matching Lead Pipeline.
-				// Hand-picked agentLeads only skip on duplicate normalized name so distinct
-				// family/household members sharing a phone number are preserved (36/36).
-				// Unreachable contacts are preserved so the UI's "Hide unreachable" toggle works
-				// and partners can add missing emails inline.
-				const isMaskedPhone = (ph: string | null) =>
-					!ph || ph.startsWith("+XXXX");
-				const seenPhones = new Set<string>();
-				const seenEmails = new Set<string>();
-				const seenNames = new Set<string>();
-				const deduplicated: Array<Omit<(typeof raw)[number], "isAgentLead">> =
-					[];
-
-				for (const contact of raw) {
-					const phoneKey =
-						contact.phone && !isMaskedPhone(contact.phone)
-							? (() => {
-									const digits = contact.phone.replace(/\D/g, "");
-									return digits.length >= 10 ? digits.slice(-10) : "";
-								})()
-							: "";
-					const emailKey = (contact.email || "").trim().toLowerCase();
-					const nameKey = (contact.name || "").trim().toLowerCase();
-					const isAgentLead =
-						"isAgentLead" in contact && contact.isAgentLead === true;
-
-					const isDuplicate = isAgentLead
-						? !!nameKey && seenNames.has(nameKey)
-						: (!!phoneKey && seenPhones.has(phoneKey)) ||
-							(!!emailKey && seenEmails.has(emailKey)) ||
-							(!!nameKey && seenNames.has(nameKey));
-
-					if (isDuplicate) {
-						continue;
-					}
-
-					if (phoneKey) seenPhones.add(phoneKey);
-					if (emailKey) seenEmails.add(emailKey);
-					if (nameKey) seenNames.add(nameKey);
-					const { isAgentLead: _omit, ...publicContact } = contact as (typeof raw)[number] & { isAgentLead?: boolean };
-					deduplicated.push(publicContact);
-				}
-
-				res.json(deduplicated);
+				);
 			} catch (error) {
 				console.error("Error fetching agent clients:", error);
 				return apiResponse.serverError(res, "Failed to fetch clients");
@@ -3464,7 +3291,24 @@ export function registerMarketingRoutes(app: Express) {
 				}
 
 				// WhatsApp dispatch — Meta Cloud API primary (fintekpro_festival_greeting) → IRIS → Twilio fallback
+				// Respects explicit opt-outs recorded in consent_audit_log and writes wamid ledger for webhook tracking
+				const { campaignDispatchService } = await import(
+					"./services/campaign-dispatch-service"
+				);
+				const greetingRecipientResults: Array<{
+					userId?: string | null;
+					phone?: string | null;
+					email?: string | null;
+					success: boolean;
+					externalMessageId?: string | null;
+					errorCode?: string | null;
+					errorMessage?: string | null;
+				}> = [];
+				let optOutSkipped = 0;
+
 				if (resolvedChannel === "whatsapp" || resolvedChannel === "both") {
+					const optedOutHashes =
+						await campaignDispatchService.loadOptedOutHashes("whatsapp");
 					const festivalTemplate =
 						process.env.META_WHATSAPP_FESTIVAL_TEMPLATE?.trim() ||
 						"fintekpro_festival_greeting";
@@ -3476,33 +3320,64 @@ export function registerMarketingRoutes(app: Express) {
 						customMessage ||
 						`${festivalData.message} Warm wishes from ${agentName}.`;
 
-					const dispatchList = clients
-						.filter((c) => !!c.phone?.trim() && !c.phone.startsWith("+XXXX"))
-						.map((c) => ({
-							mobile: c.phone!.trim(),
-							message: `${festivalData.emoji} ${greetingText}`,
-							category: "FESTIVAL_GREETING" as const,
-							pan: (c as any).pan ?? undefined,
-							agentName,
-							mediaUrl: imageUrl || undefined,
-							metaTemplateName: festivalTemplate,
-							metaTemplateParams: [
-								sanitizeMetaTemplateParam(c.name || "Valued Client", 80),
-								sanitizeMetaTemplateParam(occasionLabel, 80),
-								sanitizeMetaTemplateParam(greetingText, 400),
-							],
-						}));
+					const waEligibleClients = clients.filter((c) => {
+						if (!c.phone?.trim() || c.phone.startsWith("+XXXX")) return false;
+						if (campaignDispatchService.isPhoneOptedOut(c.phone, optedOutHashes)) {
+							optOutSkipped += 1;
+							return false;
+						}
+						return true;
+					});
+
+					const dispatchList = waEligibleClients.map((c) => ({
+						mobile: c.phone!.trim(),
+						message: `${festivalData.emoji} ${greetingText}`,
+						category: "FESTIVAL_GREETING" as const,
+						pan: (c as any).pan ?? undefined,
+						agentName,
+						mediaUrl: imageUrl || undefined,
+						metaTemplateName: festivalTemplate,
+						metaTemplateParams: [
+							sanitizeMetaTemplateParam(c.name || "Valued Client", 80),
+							sanitizeMetaParam(occasionLabel, 80),
+							sanitizeMetaParam(greetingText, 400),
+						],
+					}));
 
 					const bulk = await whatsappDispatcher.sendBulk(dispatchList);
 					metaSent = bulk.metaSent;
 					irisSent = bulk.irisSent;
 					twilioSent = bulk.twilioSent;
 					failedCount += bulk.failed;
+
+					bulk.results.forEach((r, idx) => {
+						const target = waEligibleClients[idx];
+						greetingRecipientResults.push({
+							userId: target?.id ?? null,
+							phone: target?.phone ?? null,
+							email: target?.email ?? null,
+							success: r.success,
+							externalMessageId: r.messageId || r.messageSid || null,
+							errorCode: r.metaErrorCode || r.irisErrorCode || null,
+							errorMessage: r.error || null,
+						});
+					});
 				}
 
 				const sentCount = metaSent + irisSent + twilioSent + emailSent;
+				if (greetingRecipientResults.length > 0) {
+					void campaignDispatchService.recordGreetingLedger({
+						userId: req.user.id,
+						festivalId,
+						festivalName: festivalData.name,
+						channel: resolvedChannel,
+						sentCount,
+						failedCount,
+						recipientResults: greetingRecipientResults,
+					});
+				}
 				console.log(
-					`📱 Festival greetings [${festivalId}] via ${resolvedChannel}: meta=${metaSent} iris=${irisSent} twilio=${twilioSent} email=${emailSent} failed=${failedCount}`,
+					`📱 Festival greetings [${festivalId}] via ${resolvedChannel}: meta=${metaSent} iris=${irisSent} twilio=${twilioSent} email=${emailSent} failed=${failedCount} optOutSkipped=${optOutSkipped}`,
 				);
 
 				// Log the activity — only against a valid prospectLeads row (FK constraint)
@@ -3969,64 +3844,87 @@ export function registerMarketingRoutes(app: Express) {
 	// ============================================================================
 
 	/**
-	 * Get agent campaigns
+	 * Get agent campaigns (real DB ledger backed by marketing_campaigns)
 	 */
 	app.get(
 		"/api/agent/campaigns",
 		requireAuth,
 		async (req: Request, res: Response) => {
 			try {
-				// Return sample campaigns for the agent
-				const campaigns = [
-					{
-						id: "camp-001",
-						name: "New Year Greetings 2026",
-						channel: "whatsapp",
-						status: "sent",
-						recipientCount: 150,
-						sentCount: 145,
-						deliveredCount: 140,
-						readCount: 95,
-						openedCount: 95,
-						clickedCount: 30,
-						failedCount: 5,
-						createdAt: new Date().toISOString(),
-						scheduledAt: new Date().toISOString(),
-						sentAt: new Date().toISOString(),
-					},
-					{
-						id: "camp-002",
-						name: "Portfolio Review Reminder",
-						channel: "sms",
-						status: "sent",
-						recipientCount: 200,
-						sentCount: 195,
-						deliveredCount: 190,
-						readCount: 0,
-						openedCount: 0,
-						clickedCount: 0,
-						failedCount: 5,
-						createdAt: new Date().toISOString(),
-						scheduledAt: new Date().toISOString(),
-						sentAt: new Date().toISOString(),
-					},
-					{
-						id: "camp-003",
-						name: "Investment Newsletter",
-						channel: "email",
-						status: "draft",
-						recipientCount: 0,
-						sentCount: 0,
-						deliveredCount: 0,
-						readCount: 0,
-						openedCount: 0,
-						clickedCount: 0,
-						failedCount: 0,
-						createdAt: new Date().toISOString(),
-					},
-				];
+				const userId = req.user?.id;
+				const rows = await db
+					.select({
+						id: marketingCampaigns.id,
+						name: marketingCampaigns.name,
+						campaignType: marketingCampaigns.campaignType,
+						status: marketingCampaigns.status,
+						recipientCount: marketingCampaigns.recipientCount,
+						sentCount: marketingCampaigns.sentCount,
+						deliveredCount: marketingCampaigns.deliveredCount,
+						openedCount: marketingCampaigns.openedCount,
+						clickedCount: marketingCampaigns.clickedCount,
+						bouncedCount: marketingCampaigns.bouncedCount,
+						unsubscribedCount: marketingCampaigns.unsubscribedCount,
+						description: marketingCampaigns.description,
+						emailSubject: marketingCampaigns.emailSubject,
+						whatsappTemplateName: marketingCampaigns.whatsappTemplateName,
+						whatsappMessage: marketingCampaigns.whatsappMessage,
+						customFilters: marketingCampaigns.customFilters,
+						scheduledAt: marketingCampaigns.scheduledAt,
+						sendAt: marketingCampaigns.sendAt,
+						completedAt: marketingCampaigns.completedAt,
+						createdAt: marketingCampaigns.createdAt,
+					})
+					.from(marketingCampaigns)
+					.where(
+						userId
+							? or(
+									eq(marketingCampaigns.createdBy, userId),
+									sql`${marketingCampaigns.createdBy} IS NULL`,
+								)
+							: undefined,
+					)
+					.orderBy(desc(marketingCampaigns.createdAt))
+					.limit(100);
 
-				res.json(campaigns);
+				res.json(
+					rows.map((c) => {
+						const cf =
+							c.customFilters &&
+							typeof c.customFilters === "object" &&
+							!Array.isArray(c.customFilters)
+								? (c.customFilters as Record<string, unknown>)
+								: {};
+						return {
+							id: c.id,
+							name: c.name,
+							channel: c.campaignType,
+							status: c.status,
+							recipientCount: c.recipientCount ?? 0,
+							sentCount: c.sentCount ?? 0,
+							deliveredCount: c.deliveredCount ?? 0,
+							readCount: c.openedCount ?? 0,
+							openedCount: c.openedCount ?? 0,
+							clickedCount: c.clickedCount ?? 0,
+							failedCount: c.bouncedCount ?? 0,
+							bouncedCount: c.bouncedCount ?? 0,
+							unsubscribedCount: c.unsubscribedCount ?? 0,
+							skippedDuplicates: Number(cf.skippedDuplicates24h ?? 0),
+							skippedOptOuts: Number(cf.skippedOptOuts ?? 0),
+							skippedFrequencyCap: Number(cf.skippedFrequencyCap ?? 0),
+							quietHoursDeferred: Boolean(cf.quietHoursDeferred),
+							progressProcessed: Number(cf.progressProcessed ?? c.sentCount ?? 0),
+							progressTotal: Number(cf.progressTotal ?? c.recipientCount ?? 0),
+							message: c.whatsappMessage || c.description || undefined,
+							subject: c.emailSubject || undefined,
+							templateName: c.whatsappTemplateName || undefined,
+							createdAt: c.createdAt?.toISOString() || new Date().toISOString(),
+							scheduledAt: c.scheduledAt?.toISOString(),
+							sentAt: (c.sendAt || c.createdAt)?.toISOString(),
+							completedAt: c.completedAt?.toISOString(),
+						};
+					}),
+				);
 			} catch (error: any) {
 				console.error("Error getting agent campaigns:", error);
 				return apiResponse.serverError(res, "Failed to get campaigns");
@@ -4070,7 +3968,7 @@ export function registerMarketingRoutes(app: Express) {
 	);
 
 	/**
-	 * Sync campaign analytics
+	 * Sync campaign analytics from real campaign_recipients ledger
 	 */
 	app.post(
 		"/api/agent/campaigns/:campaignId/sync-analytics",
@@ -4078,13 +3976,19 @@ export function registerMarketingRoutes(app: Express) {
 		async (req: Request, res: Response) => {
 			try {
 				const { campaignId } = req.params;
+				const { campaignDispatchService } = await import(
+					"./services/campaign-dispatch-service"
+				);
+				const synced =
+					await campaignDispatchService.syncCampaignAnalytics(campaignId);
+				if (!synced) {
+					return apiResponse.notFound(res, "Campaign not found");
+				}
 
-				// Return updated analytics for the campaign
 				res.json({
 					success: true,
-					message: "Analytics synced successfully",
-					campaignId,
-					syncedAt: new Date().toISOString(),
+					message: "Analytics synced from delivery ledger",
+					...synced,
 				});
 			} catch (error: any) {
 				console.error("Error syncing analytics:", error);

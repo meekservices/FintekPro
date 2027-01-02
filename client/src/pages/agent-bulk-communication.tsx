@@ -389,6 +389,13 @@ export default function AgentBulkCommunication() {
 				}
 				return response.json();
 			},
+			refetchInterval: (query) => {
+				const list = query.state.data;
+				return Array.isArray(list) &&
+					list.some((c) => c.status === "sending")
+					? 3000
+					: false;
+			},
 		},
 	);
 
@@ -641,15 +648,41 @@ export default function AgentBulkCommunication() {
 			const endpoint = `/api/agent/campaigns/${selectedChannel}`;
 			return apiRequest(endpoint, "POST", data);
 		},
-		onSuccess: () => {
+		onSuccess: (res: any) => {
 			queryClient.invalidateQueries({ queryKey: ["/api/agent/campaigns"] });
 			resetWizard();
+			const skippedParts: string[] = [];
+			if (res?.skippedDuplicates > 0)
+				skippedParts.push(`${res.skippedDuplicates} duplicate(s)`);
+			if (res?.skippedOptOuts > 0)
+				skippedParts.push(`${res.skippedOptOuts} opted-out`);
+			if (res?.skippedFrequencyCap > 0)
+				skippedParts.push(`${res.skippedFrequencyCap} weekly cap`);
+			const skippedNote =
+				skippedParts.length > 0 ? ` Skipped: ${skippedParts.join(", ")}.` : "";
+
+			let description =
+				scheduleType === "now"
+					? "Your campaign is being dispatched in the background."
+					: "Your campaign has been scheduled.";
+
+			if (res?.deduplicated) {
+				description = "Duplicate submission prevented — campaign is already queued.";
+			} else if (res?.quietHoursDeferred) {
+				description = `Quiet hours active (9 PM–9 AM IST). Scheduled for 9:00 AM IST for ${res.queuedCount ?? 0} recipient(s).${skippedNote}`;
+			} else if (res?.status === "skipped") {
+				description = `No eligible recipients remained after guardrails.${skippedNote}`;
+			} else if (typeof res?.queuedCount === "number") {
+				description = `Queued for ${res.queuedCount} recipient(s) — live delivery status updates automatically.${skippedNote}`;
+			}
+
 			toast({
-				title: "Campaign created successfully",
-				description:
-					scheduleType === "now"
-						? "Your campaign is being sent."
-						: "Your campaign has been scheduled.",
+				title: res?.quietHoursDeferred
+					? "Campaign scheduled for 9:00 AM IST"
+					: res?.status === "skipped"
+						? "Campaign skipped by guardrails"
+						: "Campaign queued",
+				description,
 			});
 		},
 		onError: () => {

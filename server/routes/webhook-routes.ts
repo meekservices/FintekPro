@@ -14,6 +14,7 @@ import {
 	verifyMetaWebhookSignature,
 } from "../services/meta-whatsapp-service";
 import { whatsAppMarketingService } from "../services/whatsapp-marketing-service";
+import { campaignDispatchService } from "../services/campaign-dispatch-service";
 
 const router = Router();
 
@@ -387,8 +388,11 @@ router.post("/meta-whatsapp", (req: Request, res: Response) => {
 	const summary = metaWhatsAppService.handleWebhookPayload(req.body);
 	for (const inbound of summary.inboundMessages) {
 		if (inbound.isOptOut) {
-			void whatsAppMarketingService.recordOptOutByPhone(inbound.from);
+			void campaignDispatchService.recordOptOut(inbound.from);
 		}
+	}
+	for (const statusEvent of summary.statuses) {
+		void campaignDispatchService.recordMetaDeliveryStatus(statusEvent);
 	}
 	return res.status(200).json({
 		success: true,

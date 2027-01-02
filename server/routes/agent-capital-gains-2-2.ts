@@ -79,13 +79,108 @@ function hydrateWhatsAppTemplate(
 }
 
 export function registerAgentCapitalGainPart2Part2Routes(app: Express): void {
+	// Dry-run preview for omnichannel campaigns (reachability, opt-outs, 24h dupes, 7d cap, IST quiet hours)
+	app.post("/api/agent/campaigns/preview", requireAgent, async (req, res) => {
+		try {
+			if (!req.user) {
+				return res.status(401).json({ error: "Authentication required" });
+			}
+			const { channel, templateKey, templateName, templateId, recipients, forceResend } =
+				req.body ?? {};
+			if (
+				!channel ||
+				!["whatsapp", "email", "sms"].includes(String(channel).toLowerCase()) ||
+				!Array.isArray(recipients)
+			) {
+				return res.status(400).json({
+					error_code: "INVALID_PREVIEW_REQUEST",
+					message: "channel (whatsapp|email|sms) and recipients array are required",
+					retryable: false,
+				});
+			}
+
+			const { campaignDispatchService } = await import(
+				"../services/campaign-dispatch-service"
+			);
+			const preview = await campaignDispatchService.previewCampaign({
+				channel: String(channel).toLowerCase() as "whatsapp" | "email" | "sms",
+				templateKey: String(templateKey || templateId || templateName || "default"),
+				recipients,
+				forceResend: Boolean(forceResend),
+			});
+
+			res.json({
+				success: true,
+				data: preview,
+				meta: {
+					timestamp: preview.calculation_timestamp,
+					version: preview.engine_version,
+				},
+			});
+		} catch (error) {
+			console.error("Error previewing campaign:", error);
+			res.status(500).json({
+				error_code: "CAMPAIGN_PREVIEW_FAILED",
+				message: "Failed to preview campaign eligibility",
+				retryable: true,
+			});
+		}
+	});
+
+	// Live progress polling endpoint for async/scheduled campaigns
+	app.get("/api/agent/campaigns/:id/status", requireAgent, async (req, res) => {
+		try {
+			if (!req.user) {
+				return res.status(401).json({ error: "Authentication required" });
+			}
+			const { campaignDispatchService } = await import(
+				"../services/campaign-dispatch-service"
+			);
+			const snapshot = await campaignDispatchService.getCampaignStatus(
+				req.params.id,
+				req.user.id,
+			);
+			if (!snapshot) {
+				return res.status(404).json({
+					error_code: "CAMPAIGN_NOT_FOUND",
+					message: "Campaign not found",
+					retryable: false,
+				});
+			}
+			res.json({
+				success: true,
+				data: snapshot,
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: "1.0",
+				},
+			});
+		} catch (error) {
+			console.error("Error fetching campaign status:", error);
+			res.status(500).json({
+				error_code: "CAMPAIGN_STATUS_FAILED",
+				message: "Failed to fetch campaign status",
+				retryable: true,
+			});
+		}
+	});
+
 	app.post("/api/agent/campaigns/sms", requireAgent, async (req, res) => {
 		try {
 			if (!req.user) {
 				return res.status(401).json({ error: "Authentication required" });
 			}
 
-			const { name, message, recipients } = req.body;
+			const {
+				name,
+				message,
+				recipients,
+				scheduleType,
+				scheduledAt,
+				bypassQuietHours,
+				forceResend,
+				idempotencyKey,
+			} = req.body;
 
 			if (
 				!name ||
@@ -94,99 +189,44 @@ export function registerAgentCapitalGainPart2Part2Routes(app: Express): void {
 				!Array.isArray(recipients) ||
 				recipients.length === 0
 			) {
-				return res
-					.status(400)
-					.json({
-						error: "Campaign name, message, and recipients are required",
-					});
+				return res.status(400).json({
+					error: "Campaign name, message, and recipients are required",
+				});
 			}
 
-			let successCount = 0;
-			let failedCount = 0;
+			const headerKey =
+				typeof req.headers["x-idempotency-key"] === "string"
+					? req.headers["x-idempotency-key"]
+					: undefined;
+			const { campaignDispatchService } = await import(
+				"../services/campaign-dispatch-service"
+			);
 
-			try {
-				const { smsService } = await import("../services/sms-service");
-
-				if ((await (smsService as any).isAvailable?.()) ?? true) {
-					for (const recipient of recipients) {
-						try {
-							const sent = await (smsService as any).sendMessage(
-								recipient.phone,
-								message,
-							);
-							if (sent) {
-								successCount++;
-							} else {
-								failedCount++;
-							}
-						} catch (err) {
-							failedCount++;
-						}
-					}
-				} else {
-					successCount = recipients.length;
-					console.log(
-						`[Mock SMS Campaign] Sent to ${recipients.length} recipients`,
-					);
-				}
-			} catch (importError) {
-				successCount = recipients.length;
-				console.log(
-					`[Mock SMS Campaign] SMS service not available, simulating send to ${recipients.length} recipients`,
-				);
-			}
-
-			// Log marketing touchpoints asynchronously in Native CRM
-			if (db && (schema as any).leadActivities) {
-				for (const r of recipients) {
-					if (r.id) {
-						db.insert((schema as any).leadActivities)
-							.values({
-								leadId: String(r.id),
-								activityType: "sms",
-								subject: `Campaign: ${name}`,
-								description: message?.substring(0, 200),
-								outcome: "successful",
-								performedBy: req.user.id,
-							})
-							.catch(() => {});
-					}
-				}
-			}
-
-			const campaignId = `sms-${Date.now()}`;
-
-			// Persist campaign record in marketingCampaigns table
-			try {
-				if (db && marketingCampaigns) {
-					await db.insert(marketingCampaigns).values({
-						id: campaignId,
-						name,
-						campaignType: "sms",
-						description: message,
-						status: failedCount === recipients.length ? "failed" : "sent",
-						recipientCount: recipients.length,
-						sentCount: successCount,
-						deliveredCount: successCount,
-						bouncedCount: failedCount,
-						sendAt: new Date(),
-						createdAt: new Date(),
-					});
-				}
-			} catch (dbErr) {
-				console.error("[Campaigns] Error saving SMS campaign to DB:", dbErr);
-			}
-
-			res.json({
-				success: true,
-				campaignId,
-				name,
-				type: "sms",
-				totalRecipients: recipients.length,
-				successCount,
-				failedCount,
-				status: "completed",
+			const result = await campaignDispatchService.enqueueAndDispatchCampaign({
+				userId: req.user.id,
+				name: String(name),
+				channel: "sms",
+				templateKey: String(name).slice(0, 60),
+				message: String(message),
+				recipients,
+				idempotencyKey: idempotencyKey || headerKey,
+				scheduleType,
+				scheduledAt,
+				bypassQuietHours: Boolean(bypassQuietHours),
+				forceResend: Boolean(forceResend),
+				preparedItemsBuilder: (eligible) =>
+					eligible.map((r) => ({
+						id: r.id ? String(r.id) : null,
+						phone: r.phone ? String(r.phone) : null,
+						recipientName:
+							[r.firstName, r.lastName].filter(Boolean).join(" ").trim() ||
+							r.name ||
+							"Valued Client",
+						message: String(message),
+					})),
 			});
+
+			res.status(result.deduplicated ? 200 : 202).json(result);
 		} catch (error) {
 			console.error("Error sending SMS campaign:", error);
 			res.status(500).json({ error: "Failed to send SMS campaign" });
@@ -200,7 +240,16 @@ export function registerAgentCapitalGainPart2Part2Routes(app: Express): void {
 				return res.status(401).json({ error: "Authentication required" });
 			}
 
-			const { name, subject, htmlContent, recipients } = req.body;
+			const {
+				name,
+				subject,
+				htmlContent,
+				recipients,
+				scheduleType,
+				scheduledAt,
+				forceResend,
+				idempotencyKey,
+			} = req.body;
 
 			if (
 				!name ||
@@ -210,92 +259,48 @@ export function registerAgentCapitalGainPart2Part2Routes(app: Express): void {
 				!Array.isArray(recipients) ||
 				recipients.length === 0
 			) {
-				return res
-					.status(400)
-					.json({
-						error:
-							"Campaign name, subject, content, and recipients are required",
-					});
+				return res.status(400).json({
+					error:
+						"Campaign name, subject, content, and recipients are required",
+				});
 			}
 
-			let successCount = 0;
-			let failedCount = 0;
+			const headerKey =
+				typeof req.headers["x-idempotency-key"] === "string"
+					? req.headers["x-idempotency-key"]
+					: undefined;
+			const { campaignDispatchService } = await import(
+				"../services/campaign-dispatch-service"
+			);
 
-			try {
-				const { emailService } = await import("../email-service");
-
-				for (const recipient of recipients) {
-					try {
-						await emailService.sendEmail({
-							to: recipient.email,
-							subject,
-							html: htmlContent,
-						});
-						successCount++;
-					} catch (err) {
-						failedCount++;
-					}
-				}
-			} catch (importError) {
-				successCount = recipients.length;
-				console.log(
-					`[Mock Email Campaign] Email service not available, simulating send to ${recipients.length} recipients`,
-				);
-			}
-
-			// Log marketing touchpoints asynchronously in Native CRM
-			if (db && (schema as any).leadActivities) {
-				for (const r of recipients) {
-					if (r.id) {
-						db.insert((schema as any).leadActivities)
-							.values({
-								leadId: String(r.id),
-								activityType: "email",
-								subject: `Campaign: ${name} (${subject || "Email"})`,
-								description: (htmlContent || "").substring(0, 200),
-								outcome: "successful",
-								performedBy: req.user.id,
-							})
-							.catch(() => {});
-					}
-				}
-			}
-
-			const campaignId = `email-${Date.now()}`;
-
-			// Persist campaign record in marketingCampaigns table
-			try {
-				if (db && marketingCampaigns) {
-					await db.insert(marketingCampaigns).values({
-						id: campaignId,
-						name,
-						campaignType: "email",
-						emailSubject: subject,
-						emailHtmlContent: htmlContent,
-						description: subject,
-						status: failedCount === recipients.length ? "failed" : "sent",
-						recipientCount: recipients.length,
-						sentCount: successCount,
-						deliveredCount: successCount,
-						bouncedCount: failedCount,
-						sendAt: new Date(),
-						createdAt: new Date(),
-					});
-				}
-			} catch (dbErr) {
-				console.error("[Campaigns] Error saving Email campaign to DB:", dbErr);
-			}
-
-			res.json({
-				success: true,
-				campaignId,
-				name,
-				type: "email",
-				totalRecipients: recipients.length,
-				successCount,
-				failedCount,
-				status: "completed",
+			const result = await campaignDispatchService.enqueueAndDispatchCampaign({
+				userId: req.user.id,
+				name: String(name),
+				channel: "email",
+				templateKey: String(subject).slice(0, 60),
+				subject: String(subject),
+				htmlContent: String(htmlContent),
+				message: String(subject),
+				recipients,
+				idempotencyKey: idempotencyKey || headerKey,
+				scheduleType,
+				scheduledAt,
+				forceResend: Boolean(forceResend),
+				preparedItemsBuilder: (eligible) =>
+					eligible.map((r) => ({
+						id: r.id ? String(r.id) : null,
+						email: r.email ? String(r.email) : null,
+						recipientName:
+							[r.firstName, r.lastName].filter(Boolean).join(" ").trim() ||
+							r.name ||
+							"Valued Client",
+						subject: String(subject),
+						htmlContent: String(htmlContent),
+						message: String(subject),
+					})),
 			});
+
+			res.status(result.deduplicated ? 200 : 202).json(result);
 		} catch (error) {
 			console.error("Error sending email campaign:", error);
 			res.status(500).json({ error: "Failed to send email campaign" });
@@ -318,6 +323,11 @@ export function registerAgentCapitalGainPart2Part2Routes(app: Express): void {
 				templateVariables,
 				mediaUrl,
 				recipients,
+				scheduleType,
+				scheduledAt,
+				bypassQuietHours,
+				forceResend,
+				idempotencyKey,
 			} = req.body;
 
 			if (
@@ -327,19 +337,13 @@ export function registerAgentCapitalGainPart2Part2Routes(app: Express): void {
 				!Array.isArray(recipients) ||
 				recipients.length === 0
 			) {
-				return res
-					.status(400)
-					.json({
-						error: "Campaign name, template name, and recipients are required",
-					});
+				return res.status(400).json({
+					error: "Campaign name, template name, and recipients are required",
+				});
 			}
 
-			let successCount = 0;
-			let metaSent = 0;
-			let failedCount = 0;
-			const broadcastId = `whatsapp-${Date.now()}`;
 			const vars = templateVariables || templateParams || bodyParams;
-			const targetKey = templateId || templateName;
+			const targetKey = String(templateId || templateName);
 			const sanitizeMetaParam = (value: string, maxLen = 400): string =>
 				value
 					.replace(/[\r\n\t]+/g, " ")
@@ -347,43 +351,52 @@ export function registerAgentCapitalGainPart2Part2Routes(app: Express): void {
 					.trim()
 					.slice(0, maxLen);
 
-			let sampleMessage = "";
+			const headerKey =
+				typeof req.headers["x-idempotency-key"] === "string"
+					? req.headers["x-idempotency-key"]
+					: undefined;
 
-			try {
-				const [{ whatsappDispatcher }, { whatsAppMarketingService, MARKETING_TEMPLATES }] =
-					await Promise.all([
-						import("../services/whatsapp-dispatcher"),
-						import("../services/whatsapp-marketing-service"),
-					]);
-				const varRecord: Record<string, string> =
-					vars && !Array.isArray(vars) && typeof vars === "object"
-						? (vars as Record<string, string>)
-						: {};
-				const isKnownTemplate =
-					typeof targetKey === "string" && targetKey in MARKETING_TEMPLATES;
-				const fallbackFestivalTemplate =
-					process.env.META_WHATSAPP_FESTIVAL_TEMPLATE?.trim() ||
-					"fintekpro_festival_greeting";
+			const [
+				{ campaignDispatchService },
+				{ whatsAppMarketingService, MARKETING_TEMPLATES },
+			] = await Promise.all([
+				import("../services/campaign-dispatch-service"),
+				import("../services/whatsapp-marketing-service"),
+			]);
 
-				const dispatchList = (
-					recipients as Array<{
-						phone?: string;
-						firstName?: string;
-						lastName?: string;
-						id?: string;
-					}>
-				)
-					.filter((r) => !!r.phone)
-					.map((r) => {
+			const varRecord: Record<string, string> =
+				vars && !Array.isArray(vars) && typeof vars === "object"
+					? (vars as Record<string, string>)
+					: {};
+			const isKnownTemplate = targetKey in MARKETING_TEMPLATES;
+			const fallbackFestivalTemplate =
+				process.env.META_WHATSAPP_FESTIVAL_TEMPLATE?.trim() ||
+				"fintekpro_festival_greeting";
+
+			const result = await campaignDispatchService.enqueueAndDispatchCampaign({
+				userId: req.user.id,
+				name: String(name),
+				channel: "whatsapp",
+				templateKey: targetKey,
+				templateName: templateName ? String(templateName) : targetKey,
+				mediaUrl: mediaUrl ? String(mediaUrl) : undefined,
+				recipients,
+				idempotencyKey: idempotencyKey || headerKey,
+				scheduleType,
+				scheduledAt,
+				bypassQuietHours: Boolean(bypassQuietHours),
+				forceResend: Boolean(forceResend),
+				preparedItemsBuilder: (eligible) =>
+					eligible.map((r) => {
 						const recipientName =
 							[r.firstName, r.lastName].filter(Boolean).join(" ").trim() ||
+							r.name ||
 							"Valued Client";
 						const personalizedMessage = hydrateWhatsAppTemplate(
 							targetKey,
 							vars,
-							r.firstName,
+							r.firstName || undefined,
 						);
-						if (!sampleMessage) sampleMessage = personalizedMessage;
 
 						let metaTemplateName = fallbackFestivalTemplate;
 						let metaTemplateParams = [
@@ -393,10 +406,11 @@ export function registerAgentCapitalGainPart2Part2Routes(app: Express): void {
 						];
 
 						if (isKnownTemplate) {
-							const resolved = whatsAppMarketingService.resolveMetaTemplatePayload(
-								targetKey,
-								{ ...varRecord, customer_name: recipientName },
-							);
+							const resolved =
+								whatsAppMarketingService.resolveMetaTemplatePayload(
+									targetKey,
+									{ ...varRecord, customer_name: recipientName },
+								);
 							metaTemplateName = resolved.templateName;
 							metaTemplateParams = resolved.templateParams.map((p, idx) =>
 								sanitizeMetaParam(p, idx < 2 ? 80 : 400),
@@ -404,81 +418,19 @@ export function registerAgentCapitalGainPart2Part2Routes(app: Express): void {
 						}
 
 						return {
-							mobile: r.phone!,
+							id: r.id ? String(r.id) : null,
+							phone: r.phone ? String(r.phone) : null,
+							recipientName,
 							message: personalizedMessage,
-							mediaUrl: mediaUrl || undefined,
-							category: "AGENT_CAMPAIGN",
-							templateType: templateId || templateName,
+							mediaUrl: mediaUrl ? String(mediaUrl) : undefined,
+							templateType: targetKey,
 							metaTemplateName,
 							metaTemplateParams,
 						};
-					});
-
-				const bulk = await whatsappDispatcher.sendBulk(dispatchList);
-				metaSent = bulk.metaSent;
-				successCount = bulk.metaSent + bulk.irisSent + bulk.twilioSent;
-				failedCount = bulk.failed;
-			} catch (importError) {
-				successCount = recipients.length;
-				sampleMessage = hydrateWhatsAppTemplate(targetKey, vars);
-				console.log(
-					`[Mock WhatsApp Campaign] Dispatcher not available, simulating send to ${recipients.length} recipients`,
-				);
-			}
-
-			// Persist campaign record in marketingCampaigns table
-			try {
-				if (db && marketingCampaigns) {
-					await db.insert(marketingCampaigns).values({
-						id: broadcastId,
-						name,
-						campaignType: "whatsapp",
-						whatsappTemplateName: templateName || templateId,
-						whatsappMessage: sampleMessage || `${name}: ${templateName}`,
-						whatsappMediaUrl: mediaUrl || null,
-						description: `WhatsApp: ${templateName || templateId}`,
-						status: failedCount === recipients.length ? "failed" : "sent",
-						recipientCount: recipients.length,
-						sentCount: successCount,
-						deliveredCount: successCount,
-						bouncedCount: failedCount,
-						sendAt: new Date(),
-						createdAt: new Date(),
-					});
-				}
-			} catch (dbErr) {
-				console.error("[Campaigns] Error saving WhatsApp campaign to DB:", dbErr);
-			}
-
-			// Log marketing touchpoints asynchronously in Native CRM
-			if (db && (schema as any).leadActivities) {
-				for (const r of recipients) {
-					if (r.id) {
-						db.insert((schema as any).leadActivities)
-							.values({
-								leadId: String(r.id),
-								activityType: "whatsapp",
-								subject: `Campaign: ${name} (${templateName || templateId})`,
-								description: (sampleMessage || `WhatsApp template ${templateName} dispatched`).substring(0, 200),
-								outcome: "successful",
-								performedBy: req.user.id,
-							})
-							.catch(() => {});
-					}
-				}
-			}
-
-			res.json({
-				success: true,
-				campaignId: broadcastId,
-				name,
-				type: "whatsapp",
-				totalRecipients: recipients.length,
-				successCount,
-				metaSent,
-				failedCount,
-				status: "completed",
+					}),
 			});
+
+			res.status(result.deduplicated ? 200 : 202).json(result);
 		} catch (error) {
 			console.error("Error sending WhatsApp campaign:", error);
 			res.status(500).json({ error: "Failed to send WhatsApp campaign" });
