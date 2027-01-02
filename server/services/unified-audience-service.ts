@@ -253,7 +253,7 @@ class UnifiedAudienceService {
 				db
 					.select({
 						userId: portfolios.userId,
-						totalValue: sql<string>`COALESCE(SUM(CAST(${(portfolios as unknown as Record<string, unknown>).currentValue} AS NUMERIC)), 0)::text`,
+						totalValue: sql<string>`COALESCE(SUM(CAST(${portfolios.totalValue} AS NUMERIC)), 0)::text`,
 					})
 					.from(portfolios)
 					.where(inArray(portfolios.userId, allRegisteredIds))

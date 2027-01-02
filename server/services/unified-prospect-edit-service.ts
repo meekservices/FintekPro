@@ -503,6 +503,8 @@ class UnifiedProspectEditService {
 				stage: mappedStage,
 				status: updated.state,
 				source: "prospect_wizard",
+				potentialValue: Number(patch.potentialValue ?? 2500000) || 2500000,
+				score: Number(patch.score ?? 85) || 85,
 				notes: updated.investmentGoals || "",
 				tags: Array.isArray(patch.tags)
 					? patch.tags
