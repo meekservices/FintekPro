@@ -713,9 +713,82 @@ export default function AgentBulkCommunication() {
 				description,
 			});
 		},
-		onError: () => {
+		onError: (err: unknown) => {
+			const msg =
+				err instanceof Error && err.message
+					? err.message
+					: "Please check your campaign details and try again.";
+			const isSebiBlocked = /SEBI|compliance/i.test(msg);
 			toast({
-				title: "Failed to create campaign",
+				title: isSebiBlocked
+					? "Blocked by SEBI compliance check"
+					: "Failed to create campaign",
+				description: msg,
+				variant: "destructive",
+			});
+		},
+	});
+
+	const { data: hygieneRes } = useQuery<{
+		success: boolean;
+		data?: {
+			scannedCount: number;
+			uniqueCount: number;
+			duplicateGroupsCount: number;
+			duplicateRowCount: number;
+			flaggedTestCount: number;
+		};
+	}>({
+		queryKey: ["/api/agent/marketing/contact-hygiene"],
+		queryFn: async () => {
+			const res = await authedFetch("/api/agent/marketing/contact-hygiene");
+			if (!res.ok) return { success: false };
+			return res.json();
+		},
+	});
+
+	const applyHygieneMutation = useMutation({
+		mutationFn: async () => {
+			const idempotencyKey = `hygiene-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+			const res = await authedFetch(
+				"/api/agent/marketing/contact-hygiene/apply",
+				{
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						"X-Idempotency-Key": idempotencyKey,
+					},
+					body: JSON.stringify({ idempotencyKey }),
+				},
+			);
+			const json = await res.json();
+			if (!res.ok) {
+				throw new Error(json?.message || "Failed to merge duplicates");
+			}
+			return json;
+		},
+		onSuccess: (res: {
+			data?: {
+				duplicateGroupsCount?: number;
+				archivedDuplicatesCount?: number;
+				winnersUpdated?: number;
+			};
+		}) => {
+			queryClient.invalidateQueries({
+				queryKey: ["/api/agent/marketing/contact-hygiene"],
+			});
+			queryClient.invalidateQueries({ queryKey: ["/api/agent/clients"] });
+			queryClient.invalidateQueries({ queryKey: ["/api/agent/leads"] });
+			queryClient.invalidateQueries({ queryKey: ["/api/agent/leads/stats"] });
+			toast({
+				title: "Audience hygiene complete",
+				description: `Merged ${res?.data?.duplicateGroupsCount ?? 0} group(s), updated ${res?.data?.winnersUpdated ?? 0} primary record(s), and archived ${res?.data?.archivedDuplicatesCount ?? 0} duplicate(s).`,
+			});
+		},
+		onError: (err: unknown) => {
+			toast({
+				title: "Failed to merge duplicates",
+				description: err instanceof Error ? err.message : "Please try again.",
 				variant: "destructive",
 			});
 		},
@@ -818,6 +891,8 @@ export default function AgentBulkCommunication() {
 				? emailSubject || campaignName || "default"
 				: campaignName || "default";
 
+	const previewBodyText = getPreviewMessage();
+
 	const { data: guardrailPreviewRes, isFetching: previewLoading } = useQuery<{
 		success: boolean;
 		data?: {
@@ -829,6 +904,18 @@ export default function AgentBulkCommunication() {
 			skippedFrequencyCap: number;
 			quietHoursActive: boolean;
 			nextAllowedWindowIst: string | null;
+			sebiLint?: {
+				passed: boolean;
+				blockingCount: number;
+				warningCount: number;
+				violations: Array<{
+					ruleId: string;
+					severity: "block" | "warn";
+					matchedText: string;
+					message: string;
+					suggestion: string;
+				}>;
+			};
 		};
 	}>({
 		queryKey: [
@@ -836,6 +923,8 @@ export default function AgentBulkCommunication() {
 			selectedChannel,
 			previewTemplateKey,
 			selectedRecipients.join(","),
+			emailSubject,
+			previewBodyText,
 		],
 		queryFn: async () => {
 			const res = await authedFetch("/api/agent/campaigns/preview", {
@@ -844,6 +933,9 @@ export default function AgentBulkCommunication() {
 				body: JSON.stringify({
 					channel: selectedChannel,
 					templateKey: previewTemplateKey,
+					templateVariables,
+					message: previewBodyText,
+					subject: selectedChannel === "email" ? emailSubject : undefined,
 					recipients: selectedRecipientObjects,
 				}),
 			});
@@ -1697,6 +1789,69 @@ export default function AgentBulkCommunication() {
 																	</span>
 																</div>
 															)}
+														{guardrailPreviewRes.data.sebiLint && (
+															<div className="pt-2 border-t border-border/60 space-y-1.5">
+																<div className="flex items-center gap-2">
+																	{guardrailPreviewRes.data.sebiLint
+																		.blockingCount > 0 ? (
+																		<Badge
+																			variant="destructive"
+																			className="gap-1"
+																		>
+																			<XCircle className="h-3 w-3" />
+																			SEBI Violation Blocked (
+																			{
+																				guardrailPreviewRes.data.sebiLint
+																					.blockingCount
+																			}
+																			)
+																		</Badge>
+																	) : guardrailPreviewRes.data.sebiLint
+																			.warningCount > 0 ? (
+																		<Badge
+																			variant="outline"
+																			className="gap-1 border-amber-500/40 text-amber-500"
+																		>
+																			<AlertCircle className="h-3 w-3" />
+																			SEBI Advisory Note (
+																			{
+																				guardrailPreviewRes.data.sebiLint
+																					.warningCount
+																			}
+																			)
+																		</Badge>
+																	) : (
+																		<Badge
+																			variant="outline"
+																			className="gap-1 border-emerald-500/40 text-emerald-500"
+																		>
+																			<CheckCircle className="h-3 w-3" />
+																			SEBI Compliant
+																		</Badge>
+																	)}
+																</div>
+																{guardrailPreviewRes.data.sebiLint.violations.map(
+																	(v, i) => (
+																		<div
+																			key={`${v.ruleId}-${i}`}
+																			className={`rounded p-2 text-[11px] border ${
+																				v.severity === "block"
+																					? "border-red-500/30 bg-red-500/10 text-red-400"
+																					: "border-amber-500/30 bg-amber-500/10 text-amber-400"
+																			}`}
+																		>
+																			<p className="font-medium">
+																				Matched &ldquo;{v.matchedText}&rdquo;:{" "}
+																				{v.message}
+																			</p>
+																			<p className="text-muted-foreground mt-0.5">
+																				Suggestion: {v.suggestion}
+																			</p>
+																		</div>
+																	),
+																)}
+															</div>
+														)}
 													</div>
 												)}
 											</div>
@@ -1762,7 +1917,13 @@ export default function AgentBulkCommunication() {
 							) : (
 								<Button
 									onClick={handleSubmitCampaign}
-									disabled={createCampaignMutation.isPending}
+									disabled={
+										createCampaignMutation.isPending ||
+										Boolean(
+											guardrailPreviewRes?.data?.sebiLint &&
+												!guardrailPreviewRes.data.sebiLint.passed,
+										)
+									}
 									className="bg-emerald-600 hover:bg-emerald-700"
 									data-testid="button-wizard-submit"
 								>
@@ -1917,6 +2078,43 @@ export default function AgentBulkCommunication() {
 				</TabsContent>
 
 				<TabsContent value="dashboard" className="space-y-6">
+					{hygieneRes?.data && hygieneRes.data.duplicateRowCount > 0 && (
+						<Card className="border-amber-500/40 bg-amber-500/5">
+							<CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+								<div className="space-y-0.5">
+									<p className="text-sm font-semibold text-foreground flex items-center gap-2">
+										<AlertCircle className="h-4 w-4 text-amber-500" />
+										Audience Hygiene:{" "}
+										{hygieneRes.data.duplicateRowCount} duplicate imported
+										prospect record(s) detected across{" "}
+										{hygieneRes.data.duplicateGroupsCount} group(s)
+									</p>
+									<p className="text-xs text-muted-foreground">
+										Safely merges missing email/phone/PAN fields onto the most
+										complete record, repoints linked proposals &amp; call logs,
+										and soft-archives duplicates (zero hard deletes).
+										{hygieneRes.data.flaggedTestCount > 0
+											? ` ${hygieneRes.data.flaggedTestCount} possible test contact(s) flagged for separate review.`
+											: ""}
+									</p>
+								</div>
+								<Button
+									size="sm"
+									onClick={() => applyHygieneMutation.mutate()}
+									disabled={applyHygieneMutation.isPending}
+									className="bg-amber-600 hover:bg-amber-700 text-white shrink-0"
+									data-testid="button-merge-duplicates"
+								>
+									{applyHygieneMutation.isPending ? (
+										<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+									) : (
+										<Users className="mr-2 h-4 w-4" />
+									)}
+									Merge &amp; Archive Duplicates
+								</Button>
+							</CardContent>
+						</Card>
+					)}
 					<div className="grid gap-4 md:grid-cols-4">
 						<Card className="bg-card border-border">
 							<CardHeader className="pb-2">

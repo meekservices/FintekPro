@@ -616,7 +616,12 @@ export default function AgentTasks() {
 									</div>
 								) : (
 									filteredTasks.map((task) => {
-										const typeConfig = TASK_TYPE_CONFIG[task.type];
+										const typeConfig =
+											TASK_TYPE_CONFIG[task.type] ?? TASK_TYPE_CONFIG.custom;
+										const priorityConfig =
+											PRIORITY_CONFIG[task.priority] ?? PRIORITY_CONFIG.medium;
+										const statusConfig =
+											STATUS_CONFIG[task.status] ?? STATUS_CONFIG.pending;
 										const Icon = typeConfig.icon;
 										return (
 											<div
@@ -647,15 +652,11 @@ export default function AgentTasks() {
 															</p>
 														</div>
 														<div className="flex items-center gap-2 flex-shrink-0">
-															<Badge
-																className={PRIORITY_CONFIG[task.priority].color}
-															>
-																{PRIORITY_CONFIG[task.priority].label}
+															<Badge className={priorityConfig.color}>
+																{priorityConfig.label}
 															</Badge>
-															<Badge
-																className={STATUS_CONFIG[task.status].color}
-															>
-																{STATUS_CONFIG[task.status].label}
+															<Badge className={statusConfig.color}>
+																{statusConfig.label}
 															</Badge>
 														</div>
 													</div>

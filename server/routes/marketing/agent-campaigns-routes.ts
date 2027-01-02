@@ -2,8 +2,10 @@
 import type { Express, Request, Response } from "express";
 import { desc, eq, or, sql } from "drizzle-orm";
 import { marketingCampaigns } from "@shared/schema";
+import { lintMarketingCopy } from "../../core/marketing-guardrails";
 import { db } from "../../db";
 import { requireAgent, requireAuth } from "../../middleware/roleMiddleware";
+import { SebiComplianceError } from "../../services/campaign-dispatch-service";
 import { smsMarketingService } from "../../services/sms-marketing-service";
 import { whatsAppMarketingService } from "../../services/whatsapp-marketing-service";
 import { apiResponse } from "../../utils/responses";
@@ -45,6 +47,14 @@ function hydrateWhatsAppTemplate(
 			"📈 Mutual Fund Update: {{fund_name}} has delivered {{returns}}. Start SIP from {{min_investment}}.",
 		dividend_alert:
 			"💰 Dividend Alert: {{company_name}} declared {{dividend_amount}} dividend with ex-date {{ex_date}}.",
+		intro_followup:
+			"Hello {{customer_name}}, this is {{advisor_name}} from FintekPro Advisory. Following up regarding {{discussion_topic}} tailored to your financial goals and risk profile. Investments are subject to market risks. Tap below if you would like to schedule a brief discussion.",
+		portfolio_review:
+			"Hello {{customer_name}}, your {{review_period}} portfolio health check is ready for review with FintekPro. Summary: {{review_summary}}. Periodic asset-allocation reviews help align investments with your horizon. Market investments are subject to volatility.",
+		kyc_document_reminder:
+			"Hello {{customer_name}}, action is required on your FintekPro account to complete {{pending_step}} (Reference: {{reference_id}}). Please submit the pending details in your portal or tap below if you need assistance from our compliance desk.",
+		webinar_event_invite:
+			"Hello {{customer_name}}, you are invited to an educational FintekPro briefing on {{event_title}} scheduled for {{event_datetime}}. Educational session only; securities market investments are subject to market risks.",
 	};
 
 	let rawText = templateMap[templateKeyOrName];
@@ -108,6 +118,9 @@ export function registerAgentCampaignRoutes(app: Express): void {
 				templateKey,
 				templateName,
 				templateId,
+				templateVariables,
+				message,
+				subject,
 				recipients,
 				forceResend,
 			} = req.body ?? {};
@@ -124,14 +137,28 @@ export function registerAgentCampaignRoutes(app: Express): void {
 				});
 			}
 
+			const normalizedChannel = String(channel).toLowerCase() as
+				| "whatsapp"
+				| "email"
+				| "sms";
+			const resolvedTemplateKey = String(
+				templateKey || templateId || templateName || "default",
+			);
+			const effectiveMessage =
+				typeof message === "string" && message.trim().length > 0
+					? message
+					: normalizedChannel === "whatsapp" && resolvedTemplateKey !== "default"
+						? hydrateWhatsAppTemplate(resolvedTemplateKey, templateVariables)
+						: "";
+
 			const { campaignDispatchService } = await import(
 				"../../services/campaign-dispatch-service"
 			);
 			const preview = await campaignDispatchService.previewCampaign({
-				channel: String(channel).toLowerCase() as "whatsapp" | "email" | "sms",
-				templateKey: String(
-					templateKey || templateId || templateName || "default",
-				),
+				channel: normalizedChannel,
+				templateKey: resolvedTemplateKey,
+				message: effectiveMessage,
+				subject: typeof subject === "string" ? subject : undefined,
 				recipients,
 				forceResend: Boolean(forceResend),
 			});
@@ -375,6 +402,15 @@ export function registerAgentCampaignRoutes(app: Express): void {
 
 			res.status(result.deduplicated ? 200 : 202).json(result);
 		} catch (error) {
+			if (error instanceof SebiComplianceError) {
+				return res.status(422).json({
+					success: false,
+					error_code: error.error_code,
+					message: error.message,
+					retryable: false,
+					data: { sebiLint: error.sebiLint },
+				});
+			}
 			console.error("Error sending SMS campaign:", error);
 			res.status(500).json({ error: "Failed to send SMS campaign" });
 		}
@@ -449,6 +485,15 @@ export function registerAgentCampaignRoutes(app: Express): void {
 
 			res.status(result.deduplicated ? 200 : 202).json(result);
 		} catch (error) {
+			if (error instanceof SebiComplianceError) {
+				return res.status(422).json({
+					success: false,
+					error_code: error.error_code,
+					message: error.message,
+					retryable: false,
+					data: { sebiLint: error.sebiLint },
+				});
+			}
 			console.error("Error sending email campaign:", error);
 			res.status(500).json({ error: "Failed to send email campaign" });
 		}
@@ -572,6 +617,15 @@ export function registerAgentCampaignRoutes(app: Express): void {
 
 			res.status(result.deduplicated ? 200 : 202).json(result);
 		} catch (error) {
+			if (error instanceof SebiComplianceError) {
+				return res.status(422).json({
+					success: false,
+					error_code: error.error_code,
+					message: error.message,
+					retryable: false,
+					data: { sebiLint: error.sebiLint },
+				});
+			}
 			console.error("Error sending WhatsApp campaign:", error);
 			res.status(500).json({ error: "Failed to send WhatsApp campaign" });
 		}
@@ -604,6 +658,30 @@ export function registerAgentCampaignRoutes(app: Express): void {
 				}
 				if (!templateType) {
 					return apiResponse.badRequest(res, "Template type is required");
+				}
+				const textToLint = [
+					typeof fallbackMessage === "string" ? fallbackMessage : "",
+					variables && typeof variables === "object"
+						? Object.values(variables).map(String).join(" ")
+						: "",
+				]
+					.filter(Boolean)
+					.join(" ");
+				if (textToLint) {
+					const sebiLint = lintMarketingCopy({
+						body: textToLint,
+						channel: "whatsapp",
+						isPromotional: true,
+					});
+					if (!sebiLint.passed) {
+						return res.status(422).json({
+							success: false,
+							error_code: "SEBI_COMPLIANCE_VIOLATION",
+							message: "Message blocked by SEBI compliance linter",
+							retryable: false,
+							data: { sebiLint },
+						});
+					}
 				}
 				const result = await whatsAppMarketingService.sendMarketingMessage(
 					mobile,
@@ -650,6 +728,22 @@ export function registerAgentCampaignRoutes(app: Express): void {
 						"Template type or custom message is required",
 					);
 				}
+				if (typeof customMessage === "string" && customMessage.trim()) {
+					const sebiLint = lintMarketingCopy({
+						body: customMessage,
+						channel: "sms",
+						isPromotional: true,
+					});
+					if (!sebiLint.passed) {
+						return res.status(422).json({
+							success: false,
+							error_code: "SEBI_COMPLIANCE_VIOLATION",
+							message: "SMS blocked by SEBI compliance linter",
+							retryable: false,
+							data: { sebiLint },
+						});
+					}
+				}
 				const result = await smsMarketingService.sendMarketingMessage(
 					mobile,
 					templateType || "custom",
@@ -660,6 +754,79 @@ export function registerAgentCampaignRoutes(app: Express): void {
 			} catch (error) {
 				console.error("Error sending SMS:", error);
 				return apiResponse.serverError(res, "Failed to send SMS");
+			}
+		},
+	);
+
+	// Contact hygiene dry-run preview (duplicates & flagged test records)
+	app.get(
+		"/api/agent/marketing/contact-hygiene",
+		requireAgent,
+		async (req: Request, res: Response) => {
+			try {
+				if (!req.user) {
+					return res.status(401).json({ error: "Authentication required" });
+				}
+				const { contactHygieneService } = await import(
+					"../../services/contact-hygiene-service"
+				);
+				const plan = await contactHygieneService.previewHygiene(req.user.id);
+				res.json({
+					success: true,
+					data: plan,
+					meta: {
+						timestamp: plan.calculation_timestamp,
+						version: plan.engine_version,
+					},
+				});
+			} catch (error) {
+				console.error("Error previewing contact hygiene:", error);
+				res.status(500).json({
+					error_code: "CONTACT_HYGIENE_PREVIEW_FAILED",
+					message: "Failed to analyze prospect duplicates",
+					retryable: true,
+				});
+			}
+		},
+	);
+
+	// Apply contact hygiene merge & soft-archival (idempotent transaction)
+	app.post(
+		"/api/agent/marketing/contact-hygiene/apply",
+		requireAgent,
+		async (req: Request, res: Response) => {
+			try {
+				if (!req.user) {
+					return res.status(401).json({ error: "Authentication required" });
+				}
+				const headerKey =
+					typeof req.headers["x-idempotency-key"] === "string"
+						? req.headers["x-idempotency-key"]
+						: undefined;
+				const { idempotencyKey, dryRun, archiveTestContacts } = req.body ?? {};
+				const { contactHygieneService } = await import(
+					"../../services/contact-hygiene-service"
+				);
+				const result = await contactHygieneService.applyHygiene(req.user.id, {
+					idempotencyKey: idempotencyKey || headerKey,
+					dryRun: Boolean(dryRun),
+					archiveTestContacts: Boolean(archiveTestContacts),
+				});
+				res.json({
+					success: true,
+					data: result,
+					meta: {
+						timestamp: result.calculation_timestamp,
+						version: result.engine_version,
+					},
+				});
+			} catch (error) {
+				console.error("Error applying contact hygiene:", error);
+				res.status(500).json({
+					error_code: "CONTACT_HYGIENE_APPLY_FAILED",
+					message: "Failed to merge and archive duplicate contacts",
+					retryable: true,
+				});
 			}
 		},
 	);

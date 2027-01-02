@@ -15,6 +15,7 @@ import {
 } from "../services/meta-whatsapp-service";
 import { whatsAppMarketingService } from "../services/whatsapp-marketing-service";
 import { campaignDispatchService } from "../services/campaign-dispatch-service";
+import { inboundWhatsAppEngagementService } from "../services/inbound-whatsapp-engagement-service";
 
 const router = Router();
 
@@ -389,6 +390,8 @@ router.post("/meta-whatsapp", (req: Request, res: Response) => {
 	for (const inbound of summary.inboundMessages) {
 		if (inbound.isOptOut) {
 			void campaignDispatchService.recordOptOut(inbound.from);
+		} else {
+			void inboundWhatsAppEngagementService.processInboundMessage(inbound);
 		}
 	}
 	for (const statusEvent of summary.statuses) {

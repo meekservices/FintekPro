@@ -53,12 +53,22 @@ export interface MetaWebhookStatusEvent {
 	errors?: Array<{ code?: number; title?: string; message?: string }>;
 }
 
+export type MetaInboundIntent = "opt_out" | "engaged_action" | "general_reply";
+
 export interface MetaWebhookInboundMessage {
 	messageId: string;
 	from: string;
 	type: string;
 	text?: string;
 	timestamp?: string;
+	/** Raw quick-reply button payload / interactive button ID when present. */
+	buttonPayload?: string;
+	/** Original outbound wamid this message replied to (from Meta context.id). */
+	contextMessageId?: string;
+	/** WhatsApp profile display name from webhook contacts array. */
+	profileName?: string;
+	/** Deterministic intent classification for routing opt-outs vs lead engagement. */
+	intent?: MetaInboundIntent;
 	/** True when inbound message matches an explicit marketing opt-out phrase or quick-reply button. */
 	isOptOut?: boolean;
 }
@@ -208,6 +218,38 @@ export function verifyMetaWebhookChallenge(
 	}
 
 	return { valid: true, challenge };
+}
+
+/**
+ * Classifies an inbound WhatsApp message/quick-reply into opt-out, engaged action, or general reply.
+ *
+ * Purpose : Deterministically route Meta webhook quick-reply button taps and free-text replies.
+ * Inputs  : text - extracted message or button title; buttonPayload - optional raw button payload/ID.
+ * Outputs : "opt_out" | "engaged_action" | "general_reply"
+ * Edge cases: Checks opt-out first so suppression always takes priority over engagement.
+ */
+export function classifyInboundWhatsAppIntent(
+	text?: string,
+	buttonPayload?: string,
+): MetaInboundIntent {
+	const candidates = [text, buttonPayload]
+		.map((v) => (v || "").trim())
+		.filter(Boolean);
+	for (const c of candidates) {
+		if (/^(stop|stop promotions|unsubscribe|opt[- ]?out)$/i.test(c)) {
+			return "opt_out";
+		}
+	}
+	for (const c of candidates) {
+		if (
+			/^(schedule call|book review|need assistance|confirm seat|interested|call me|yes|book consultation)$/i.test(
+				c,
+			)
+		) {
+			return "engaged_action";
+		}
+	}
+	return "general_reply";
 }
 
 function isRetryableStatus(status: number): boolean {
@@ -581,11 +623,16 @@ class MetaWhatsAppService {
 				changes?: Array<{
 					field?: string;
 					value?: {
+						contacts?: Array<{
+							wa_id?: string;
+							profile?: { name?: string };
+						}>;
 						messages?: Array<{
 							id?: string;
 							from?: string;
 							type?: string;
 							timestamp?: string;
+							context?: { id?: string; from?: string };
 							text?: { body?: string };
 							button?: { text?: string; payload?: string };
 							interactive?: {
@@ -649,24 +696,40 @@ class MetaWhatsAppService {
 				}
 
 				if (Array.isArray(value.messages)) {
+					const contactProfileMap = new Map<string, string>();
+					if (Array.isArray(value.contacts)) {
+						for (const ct of value.contacts) {
+							if (ct.wa_id && ct.profile?.name) {
+								contactProfileMap.set(ct.wa_id, ct.profile.name);
+							}
+						}
+					}
 					for (const msg of value.messages) {
 						if (!msg.id || !msg.from) continue;
 						const extractedText =
 							msg.text?.body ||
 							msg.button?.text ||
 							msg.interactive?.button_reply?.title;
-						const isOptOut = Boolean(
-							extractedText &&
-								/^(stop|stop promotions|unsubscribe|opt[- ]?out)$/i.test(
-									extractedText.trim(),
-								),
+						const buttonPayload =
+							msg.button?.payload || msg.interactive?.button_reply?.id;
+						const intent = classifyInboundWhatsAppIntent(
+							extractedText,
+							buttonPayload,
 						);
+						const isOptOut = intent === "opt_out";
+						const profileName =
+							contactProfileMap.get(msg.from) ||
+							value.contacts?.[0]?.profile?.name;
 						const inbound: MetaWebhookInboundMessage = {
 							messageId: msg.id,
 							from: msg.from,
 							type: msg.type || "unknown",
 							text: extractedText,
 							timestamp: msg.timestamp,
+							buttonPayload,
+							contextMessageId: msg.context?.id,
+							profileName,
+							intent,
 							isOptOut,
 						};
 						inboundMessages.push(inbound);
@@ -675,6 +738,7 @@ class MetaWhatsAppService {
 							messageId: msg.id,
 							from: maskPhoneNumber(msg.from),
 							messageType: inbound.type,
+							intent,
 							isOptOut,
 							latency_ms: Date.now() - t0,
 							status: "success",

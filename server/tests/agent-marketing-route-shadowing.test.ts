@@ -172,6 +172,14 @@ describe("registerAgentCampaignRoutes consolidated route registration", () => {
 			path: "/api/agent/campaigns/sms",
 			methods: ["post"],
 		});
+		expect(routes).toContainEqual({
+			path: "/api/agent/marketing/contact-hygiene",
+			methods: ["get"],
+		});
+		expect(routes).toContainEqual({
+			path: "/api/agent/marketing/contact-hygiene/apply",
+			methods: ["post"],
+		});
 		expect(
 			routes.some((r) => r.path === "/api/agent/campaigns/:channel"),
 		).toBe(false);

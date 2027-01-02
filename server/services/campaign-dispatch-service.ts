@@ -10,11 +10,13 @@ import {
 	DEFAULT_MAX_WEEKLY_PER_CONTACT,
 	MARKETING_GUARDRAILS_ENGINE_VERSION,
 	type MarketingChannel,
+	type SebiLintResult,
 	computeEmailHash,
 	computePhoneHash,
 	evaluateRecipientEligibility,
 	getNextIstAllowedWindow,
 	isWithinIstQuietHours,
+	lintMarketingCopy,
 	maskPhoneForLog,
 	normalizePhoneLast10,
 } from "../core/marketing-guardrails";
@@ -72,6 +74,30 @@ export interface CampaignPreviewRequest {
 	recipients: DispatchRecipientInput[];
 	maxWeeklyPerContact?: number;
 	forceResend?: boolean;
+	message?: string;
+	subject?: string;
+	isPromotional?: boolean;
+}
+
+/**
+ * Typed domain error thrown when outbound marketing copy fails blocking SEBI compliance checks.
+ */
+export class SebiComplianceError extends Error {
+	public readonly error_code = "SEBI_COMPLIANCE_VIOLATION";
+	public readonly retryable = false;
+	public readonly sebiLint: SebiLintResult;
+
+	constructor(sebiLint: SebiLintResult) {
+		const summary = sebiLint.violations
+			.filter((v) => v.severity === "block")
+			.map((v) => `"${v.matchedText}"`)
+			.join(", ");
+		super(
+			`Campaign blocked by SEBI compliance linter (${sebiLint.blockingCount} violation(s)): ${summary || "prohibited phrasing detected"}`,
+		);
+		this.name = "SebiComplianceError";
+		this.sebiLint = sebiLint;
+	}
 }
 
 export interface CampaignDispatchRequest {
@@ -411,6 +437,13 @@ class CampaignDispatchService {
 			? getNextIstAllowedWindow().toISOString()
 			: null;
 
+		const sebiLint = lintMarketingCopy({
+			subject: req.subject,
+			body: req.message || "",
+			channel: req.channel,
+			isPromotional: req.isPromotional,
+		});
+
 		return {
 			totalRecipients: req.recipients.length,
 			eligibleCount: evaluation.eligible.length,
@@ -420,6 +453,7 @@ class CampaignDispatchService {
 			skippedFrequencyCap: evaluation.skippedFrequencyCap,
 			quietHoursActive,
 			nextAllowedWindowIst,
+			sebiLint,
 			engine_version: evaluation.engine_version,
 			calculation_timestamp: evaluation.calculation_timestamp,
 		};
@@ -541,6 +575,26 @@ class CampaignDispatchService {
 
 		const sampleMessage =
 			preparedItems[0]?.message || req.message || `${req.name}: ${req.templateKey}`;
+
+		// Enforce deterministic SEBI pre-send phrasing linter before persisting or dispatching
+		const sebiLint = lintMarketingCopy({
+			subject: req.subject,
+			body: req.channel === "email" ? req.htmlContent || sampleMessage : sampleMessage,
+			channel: req.channel,
+			isPromotional: true,
+		});
+		if (!sebiLint.passed) {
+			logger.warn("[CampaignDispatch] Blocked campaign due to SEBI linter violations", {
+				event: "CAMPAIGN_BLOCKED_SEBI_LINTER",
+				user_id: req.userId,
+				channel: req.channel,
+				blockingCount: sebiLint.blockingCount,
+				warningCount: sebiLint.warningCount,
+				latency_ms: Date.now() - t0,
+				status: "rejected",
+			});
+			throw new SebiComplianceError(sebiLint);
+		}
 
 		const customFilters: CampaignCustomFilters = {
 			idempotencyKey: req.idempotencyKey,
@@ -766,7 +820,7 @@ class CampaignDispatchService {
 
 						try {
 							if (channel === "whatsapp" && item.phone) {
-								const result = await whatsappDispatcher.send({
+								let result = await whatsappDispatcher.send({
 									mobile: item.phone,
 									message: item.message,
 									mediaUrl: item.mediaUrl,
@@ -777,6 +831,53 @@ class CampaignDispatchService {
 									pan: item.pan,
 									agentName: item.agentName,
 								});
+
+								// Self-healing 1-retry fallback if a newly registered Meta template is still PENDING (132001/132000)
+								const approvedFestival =
+									process.env.META_WHATSAPP_FESTIVAL_TEMPLATE?.trim() ||
+									"fintekpro_festival_greeting";
+								const approvedTransaction =
+									process.env.META_WHATSAPP_TRANSACTION_TEMPLATE?.trim() ||
+									"fintekpro_transaction_alert";
+								const isNewTemplate =
+									item.metaTemplateName === "fintekpro_intro_followup" ||
+									item.metaTemplateName === "fintekpro_portfolio_review" ||
+									item.metaTemplateName === "fintekpro_kyc_document_reminder" ||
+									item.metaTemplateName === "fintekpro_webinar_event_invite";
+								const templateUnavailable =
+									result.metaErrorCode === "META_GRAPH_132001" ||
+									result.metaErrorCode === "META_GRAPH_132000";
+
+								if (!result.success && isNewTemplate && templateUnavailable) {
+									const isUtilityFallback =
+										item.metaTemplateName === "fintekpro_kyc_document_reminder";
+									const fallbackName = isUtilityFallback
+										? approvedTransaction
+										: approvedFestival;
+									const params = item.metaTemplateParams || [];
+									const fallbackParams = isUtilityFallback
+										? [
+												params[2] || "KYC-PENDING",
+												`${params[0] || item.recipientName}: ${params[1] || "Pending verification"}`,
+											]
+										: [
+												params[0] || item.recipientName,
+												params[1] || campaignName,
+												params[2] || item.message.slice(0, 380),
+											];
+									result = await whatsappDispatcher.send({
+										mobile: item.phone,
+										message: item.message,
+										mediaUrl: item.mediaUrl,
+										category: "AGENT_CAMPAIGN",
+										templateType: item.templateType || templateKey,
+										metaTemplateName: fallbackName,
+										metaTemplateParams: fallbackParams,
+										pan: item.pan,
+										agentName: item.agentName,
+									});
+								}
+
 								success = result.success;
 								externalMessageId =
 									result.messageId || result.messageSid || null;

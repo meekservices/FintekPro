@@ -225,6 +225,30 @@ export const MARKETING_TEMPLATES: Record<string, WhatsAppTemplate> = {
 		category: "marketing",
 		variables: ["customer_name", "diagnostic_link"],
 	},
+	intro_followup: {
+		contentSid: process.env.TWILIO_WA_TEMPLATE_INTRO_FOLLOWUP || "",
+		name: "fintekpro_intro_followup",
+		category: "marketing",
+		variables: ["customer_name", "advisor_name", "discussion_topic"],
+	},
+	portfolio_review: {
+		contentSid: process.env.TWILIO_WA_TEMPLATE_PORTFOLIO_REVIEW || "",
+		name: "fintekpro_portfolio_review",
+		category: "marketing",
+		variables: ["customer_name", "review_period", "review_summary"],
+	},
+	kyc_document_reminder: {
+		contentSid: process.env.TWILIO_WA_TEMPLATE_KYC_DOC || "",
+		name: "fintekpro_kyc_document_reminder",
+		category: "utility",
+		variables: ["customer_name", "pending_step", "reference_id"],
+	},
+	webinar_event_invite: {
+		contentSid: process.env.TWILIO_WA_TEMPLATE_WEBINAR || "",
+		name: "fintekpro_webinar_event_invite",
+		category: "marketing",
+		variables: ["customer_name", "event_title", "event_datetime"],
+	},
 };
 
 class WhatsAppMarketingService {
@@ -329,6 +353,52 @@ class WhatsAppMarketingService {
 		const recipientName =
 			variables.customer_name || variables.director_name || "Valued Client";
 
+		if (templateType === "intro_followup") {
+			return {
+				templateName: specificEnv || "fintekpro_intro_followup",
+				templateParams: [
+					recipientName,
+					variables.advisor_name || "FintekPro Advisory Partner",
+					variables.discussion_topic ||
+						"your financial goals and portfolio roadmap",
+				],
+			};
+		}
+
+		if (templateType === "portfolio_review") {
+			return {
+				templateName: specificEnv || "fintekpro_portfolio_review",
+				templateParams: [
+					recipientName,
+					variables.review_period || "Quarterly",
+					variables.review_summary ||
+						"Asset allocation and risk-alignment review available",
+				],
+			};
+		}
+
+		if (templateType === "kyc_document_reminder") {
+			return {
+				templateName: specificEnv || "fintekpro_kyc_document_reminder",
+				templateParams: [
+					recipientName,
+					variables.pending_step || "KYC Verification",
+					variables.reference_id || "KYC-PENDING",
+				],
+			};
+		}
+
+		if (templateType === "webinar_event_invite") {
+			return {
+				templateName: specificEnv || "fintekpro_webinar_event_invite",
+				templateParams: [
+					recipientName,
+					variables.event_title || "Market & Tax Strategy Briefing",
+					variables.event_datetime || "Upcoming Session (IST)",
+				],
+			};
+		}
+
 		if (template.category === "utility") {
 			const templateName =
 				specificEnv ||
@@ -432,6 +502,66 @@ class WhatsAppMarketingService {
 					usedTemplate: true,
 				};
 			}
+
+			// Self-healing fallback: if a newly registered template is still PENDING/missing on Meta
+			// (132001 template not found / 132000 param mismatch), retry once with the approved baseline template.
+			const approvedFallbackFestival =
+				process.env.META_WHATSAPP_FESTIVAL_TEMPLATE?.trim() ||
+				"fintekpro_festival_greeting";
+			const approvedFallbackTransaction =
+				process.env.META_WHATSAPP_TRANSACTION_TEMPLATE?.trim() ||
+				"fintekpro_transaction_alert";
+			const isTemplateUnavailable =
+				metaResult.errorCode === "META_GRAPH_132001" ||
+				metaResult.errorCode === "META_GRAPH_132000";
+			const isAlreadyBaseline =
+				templateName === approvedFallbackFestival ||
+				templateName === approvedFallbackTransaction;
+
+			if (isTemplateUnavailable && !isAlreadyBaseline) {
+				const fallbackTemplateName =
+					template.category === "utility"
+						? approvedFallbackTransaction
+						: approvedFallbackFestival;
+				const fallbackParams =
+					template.category === "utility"
+						? [
+								templateParams[2] || templateParams[1] || "UPDATE",
+								`${templateParams[0] || "Valued Client"}: ${templateParams[1] || "Action required"}`,
+							]
+						: [
+								templateParams[0] || "Valued Client",
+								templateParams[1] || "FintekPro Advisory Update",
+								templateParams[2] ||
+									"Please connect with your advisor for details. Investments are subject to market risks.",
+							];
+				const retryResult = await metaWhatsAppService.sendMessage({
+					mobile: to,
+					message: "",
+					templateName: fallbackTemplateName,
+					templateParams: fallbackParams,
+					...(marketingPhoneId ? { phoneNumberId: marketingPhoneId } : {}),
+				});
+				if (retryResult.success) {
+					logger.info(
+						"[WhatsAppMarketing] Delivered via approved fallback Meta template",
+						{
+							event: "WA_MARKETING_META_TEMPLATE_FALLBACK_OK",
+							mobile: maskPhoneNumber(to),
+							requestedTemplate: templateName,
+							fallbackTemplate: fallbackTemplateName,
+							status: "success",
+						},
+					);
+					return {
+						success: true,
+						messageSid: retryResult.messageId,
+						status: "sent",
+						usedTemplate: true,
+					};
+				}
+			}
+
 			logger.warn(
 				"[WhatsAppMarketing] Meta template send failed, checking Twilio fallback",
 				{
@@ -807,7 +937,11 @@ class WhatsAppMarketingService {
 			kyc_reminder: "🔐 KYC Action Required: Please complete your {{pending_step}} to unlock all trading and advisory features.",
 			promotion: "🎁 Special Advisory Offer: {{offer_title}}. Details: {{offer_details}}.",
 			mutual_fund: "📈 Mutual Fund Update: {{fund_name}} has delivered {{returns}}. Start SIP from {{min_investment}}.",
-			dividend_alert: "💰 Dividend Alert: {{company_name}} declared {{dividend_amount}} dividend with ex-date {{ex_date}}."
+			dividend_alert: "💰 Dividend Alert: {{company_name}} declared {{dividend_amount}} dividend with ex-date {{ex_date}}.",
+			intro_followup: "Hello {{customer_name}}, this is {{advisor_name}} from FintekPro Advisory. Following up regarding {{discussion_topic}} tailored to your financial goals and risk profile. Investments are subject to market risks. Tap below if you would like to schedule a brief discussion.",
+			portfolio_review: "Hello {{customer_name}}, your {{review_period}} portfolio health check is ready for review with FintekPro. Summary: {{review_summary}}. Periodic asset-allocation reviews help align investments with your horizon. Market investments are subject to volatility.",
+			kyc_document_reminder: "Hello {{customer_name}}, action is required on your FintekPro account to complete {{pending_step}} (Reference: {{reference_id}}). Please submit the pending details in your portal or tap below if you need assistance from our compliance desk.",
+			webinar_event_invite: "Hello {{customer_name}}, you are invited to an educational FintekPro briefing on {{event_title}} scheduled for {{event_datetime}}. Educational session only; securities market investments are subject to market risks."
 		};
 
 		return Object.entries(MARKETING_TEMPLATES).map(([type, template]) => ({

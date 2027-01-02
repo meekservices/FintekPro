@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import {
 	agentLeads,
 	clientAgentRelationships,
@@ -169,7 +169,12 @@ class UnifiedAudienceService {
 							updatedAt: prospectClients.updatedAt,
 						})
 						.from(prospectClients)
-						.where(eq(prospectClients.agentId, agentId))
+						.where(
+							and(
+								eq(prospectClients.agentId, agentId),
+								ne(prospectClients.state, "inactive"),
+							),
+						)
 						.orderBy(desc(prospectClients.createdAt))
 						.limit(500)
 				: Promise.resolve([]),

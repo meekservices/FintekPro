@@ -14,7 +14,7 @@ import {
 	listedStocks,
 	preIpoCompanies,
 } from "@shared/schema";
-import { eq, and, desc, or, isNotNull, sql, ilike } from "drizzle-orm";
+import { eq, and, desc, ne, or, isNotNull, sql, ilike } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { aiInvestmentOrchestrator } from "./ai-investment-orchestrator-service";
 import { aiResponseCacheService } from "./ai-response-cache-service";
@@ -5039,7 +5039,12 @@ class AgentProspectWizardService {
 			db
 				.select()
 				.from(prospectClients)
-				.where(eq(prospectClients.agentId, agentId))
+				.where(
+					and(
+						eq(prospectClients.agentId, agentId),
+						ne(prospectClients.state, "inactive"),
+					),
+				)
 				.orderBy(desc(prospectClients.createdAt))
 				.limit(500),
 			db

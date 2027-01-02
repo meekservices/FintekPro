@@ -11,6 +11,7 @@ import {
 } from "@shared/schema";
 import { prospectLeads } from "@shared/schema/crm";
 import { db } from "../../db";
+import { lintMarketingCopy } from "../../core/marketing-guardrails";
 import { emailService } from "../../email-service";
 import { campaignDispatchService } from "../../services/campaign-dispatch-service";
 import { unifiedAudienceService } from "../../services/unified-audience-service";
@@ -154,6 +155,23 @@ export function registerAgentGreetingRoutes(app: Express): void {
 						res,
 						"Festival ID and client IDs are required",
 					);
+				}
+
+				if (typeof customMessage === "string" && customMessage.trim()) {
+					const sebiLint = lintMarketingCopy({
+						body: customMessage,
+						channel: "whatsapp",
+						isPromotional: true,
+					});
+					if (!sebiLint.passed) {
+						return res.status(422).json({
+							success: false,
+							error_code: "SEBI_COMPLIANCE_VIOLATION",
+							message: "Greeting message blocked by SEBI compliance linter",
+							retryable: false,
+							data: { sebiLint },
+						});
+					}
 				}
 
 				const [

@@ -14,9 +14,15 @@ import {
 	lte,
 	inArray,
 	lt,
+	ne,
 	count,
 } from "drizzle-orm";
-import { agentAppointments, prospectClients, portfolios } from "@shared/schema";
+import {
+	agentAppointments,
+	crmTasks,
+	prospectClients,
+	portfolios,
+} from "@shared/schema";
 
 export function registerAgentCapitalGainPart1Part1Routes(app: Express): void {
 	app.post(
@@ -267,7 +273,7 @@ export function registerAgentCapitalGainPart1Part1Routes(app: Express): void {
 	});
 
 	// Agent Portal API endpoints
-	// Agent tasks list - real appointments data
+	// Agent tasks list - merges crm_tasks (including inbound WhatsApp follow-ups) and upcoming appointments
 	app.get("/api/agent/tasks", requireAgent, async (req, res) => {
 		try {
 			const agentId = req.user?.id;
@@ -275,34 +281,98 @@ export function registerAgentCapitalGainPart1Part1Routes(app: Express): void {
 				return res.json([]);
 			}
 
-			// Get today's and upcoming appointments as tasks
-			const today = new Date().toISOString().split("T")[0];
-			const appointments = await db
-				.select()
-				.from(agentAppointments)
-				.where(
-					and(
-						eq(agentAppointments.agentId, agentId),
-						gte(agentAppointments.date, today),
-					),
-				)
-				.orderBy(agentAppointments.date, agentAppointments.startTime)
-				.limit(10);
+			const now = new Date();
+			const today = now.toISOString().split("T")[0];
+			const [appointments, followUpRows] = await Promise.all([
+				db
+					.select()
+					.from(agentAppointments)
+					.where(
+						and(
+							eq(agentAppointments.agentId, agentId),
+							gte(agentAppointments.date, today),
+						),
+					)
+					.orderBy(agentAppointments.date, agentAppointments.startTime)
+					.limit(20),
+				db
+					.select()
+					.from(crmTasks)
+					.where(eq(crmTasks.agentId, agentId))
+					.orderBy(crmTasks.dueDate, desc(crmTasks.createdAt))
+					.limit(100),
+			]);
 
-			const tasks = appointments.map((apt) => ({
+			const normalizeTaskType = (raw?: string | null) => {
+				if (raw === "follow_up" || raw === "call") return "follow_up";
+				if (raw === "meeting" || raw === "review_meeting") return "review_meeting";
+				if (raw === "kyc_renewal") return "kyc_renewal";
+				if (raw === "proposal") return "proposal";
+				if (raw === "document") return "document";
+				if (raw === "reminder" || raw === "alert") return "alert";
+				return "custom";
+			};
+
+			const normalizePriority = (raw?: string | null) => {
+				if (raw === "urgent" || raw === "high") return "high";
+				if (raw === "low") return "low";
+				return "medium";
+			};
+
+			const appointmentTasks = appointments.map((apt) => ({
 				id: apt.id,
 				title: apt.title,
 				description: apt.description || "",
 				time: apt.startTime,
 				date: apt.date,
-				type: apt.meetingType || "meeting",
-				status: apt.status,
+				dueDate: apt.date,
+				type: normalizeTaskType(apt.meetingType || "meeting"),
+				priority: "medium" as const,
+				status:
+					apt.status === "completed"
+						? ("completed" as const)
+						: apt.date < today
+							? ("overdue" as const)
+							: ("pending" as const),
 				clientName: apt.clientName || "",
 				clientEmail: apt.clientEmail || "",
 				location: apt.location || "virtual",
+				createdAt: (apt.createdAt || now).toISOString(),
 			}));
 
-			res.json(tasks);
+			const crmFollowUps = followUpRows.map((t) => {
+				const due = t.dueDate || t.createdAt || now;
+				const isOverdue =
+					t.status === "pending" && due.getTime() < now.getTime();
+				const status =
+					t.status === "completed"
+						? "completed"
+						: t.status === "in_progress"
+							? "in_progress"
+							: isOverdue
+								? "overdue"
+								: "pending";
+				return {
+					id: t.id,
+					title: t.title,
+					description: t.description || "",
+					dueDate: due.toISOString(),
+					date: due.toISOString().split("T")[0],
+					time: t.dueTime || undefined,
+					type: normalizeTaskType(t.type),
+					priority: normalizePriority(t.priority),
+					status,
+					clientId: t.clientId || undefined,
+					createdAt: (t.createdAt || now).toISOString(),
+					completedAt: t.completedAt?.toISOString(),
+				};
+			});
+
+			const merged = [...crmFollowUps, ...appointmentTasks].sort(
+				(a, b) =>
+					new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime(),
+			);
+			res.json(merged);
 		} catch (error) {
 			console.error("Error fetching agent tasks:", error);
 			res.json([]);
@@ -408,43 +478,97 @@ export function registerAgentCapitalGainPart1Part1Routes(app: Express): void {
 		}
 	});
 
-	// Agent tasks stats for notification center - real data
+	// Agent tasks stats for notification center & Tasks hub - combines crm_tasks and appointments
 	app.get("/api/agent/tasks/stats", requireAgent, async (req, res) => {
 		try {
 			const agentId = req.user?.id;
 			if (!agentId) {
-				return res.json({ pendingTasks: 0, overdueCount: 0 });
+				return res.json({
+					pendingTasks: 0,
+					overdueCount: 0,
+					total: 0,
+					pending: 0,
+					inProgress: 0,
+					completed: 0,
+					overdue: 0,
+					dueToday: 0,
+					dueThisWeek: 0,
+				});
 			}
 
-			const today = new Date().toISOString().split("T")[0];
+			const now = new Date();
+			const today = now.toISOString().split("T")[0];
+			const weekAhead = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 
-			// Get pending appointments
-			const pendingResult = await db
-				.select({ count: count() })
-				.from(agentAppointments)
-				.where(
-					and(
-						eq(agentAppointments.agentId, agentId),
-						eq(agentAppointments.status, "scheduled"),
-						gte(agentAppointments.date, today),
+			const [pendingResult, overdueResult, crmTaskRows] = await Promise.all([
+				db
+					.select({ count: count() })
+					.from(agentAppointments)
+					.where(
+						and(
+							eq(agentAppointments.agentId, agentId),
+							eq(agentAppointments.status, "scheduled"),
+							gte(agentAppointments.date, today),
+						),
 					),
-				);
+				db
+					.select({ count: count() })
+					.from(agentAppointments)
+					.where(
+						and(
+							eq(agentAppointments.agentId, agentId),
+							eq(agentAppointments.status, "scheduled"),
+							lt(agentAppointments.date, today),
+						),
+					),
+				db
+					.select({
+						status: crmTasks.status,
+						dueDate: crmTasks.dueDate,
+					})
+					.from(crmTasks)
+					.where(eq(crmTasks.agentId, agentId))
+					.limit(500),
+			]);
 
-			// Get overdue appointments (past date but still scheduled)
-			const overdueResult = await db
-				.select({ count: count() })
-				.from(agentAppointments)
-				.where(
-					and(
-						eq(agentAppointments.agentId, agentId),
-						eq(agentAppointments.status, "scheduled"),
-						lt(agentAppointments.date, today),
-					),
-				);
+			const apptPending = Number(pendingResult[0]?.count || 0);
+			const apptOverdue = Number(overdueResult[0]?.count || 0);
+			let crmPending = 0;
+			let crmInProgress = 0;
+			let crmCompleted = 0;
+			let crmOverdue = 0;
+			let dueToday = 0;
+			let dueThisWeek = 0;
+
+			for (const t of crmTaskRows) {
+				const d = t.dueDate;
+				if (t.status === "completed") {
+					crmCompleted += 1;
+				} else if (t.status === "in_progress") {
+					crmInProgress += 1;
+				} else if (t.status === "pending") {
+					if (d && d.getTime() < now.getTime()) crmOverdue += 1;
+					else crmPending += 1;
+				}
+				if (d && t.status !== "completed" && t.status !== "cancelled") {
+					if (d.toISOString().split("T")[0] === today) dueToday += 1;
+					if (d >= now && d <= weekAhead) dueThisWeek += 1;
+				}
+			}
+
+			const pendingTasks = apptPending + crmPending + crmInProgress;
+			const overdueCount = apptOverdue + crmOverdue;
 
 			res.json({
-				pendingTasks: pendingResult[0]?.count || 0,
-				overdueCount: overdueResult[0]?.count || 0,
+				pendingTasks,
+				overdueCount,
+				total: pendingTasks + overdueCount + crmCompleted,
+				pending: apptPending + crmPending,
+				inProgress: crmInProgress,
+				completed: crmCompleted,
+				overdue: overdueCount,
+				dueToday,
+				dueThisWeek,
 			});
 		} catch (error) {
 			console.error("Error fetching agent tasks stats:", error);
@@ -464,11 +588,16 @@ export function registerAgentCapitalGainPart1Part1Routes(app: Express): void {
 				.where(eq(schema.agentLeads.agentId, agentId))
 				.orderBy(desc(schema.agentLeads.createdAt));
 
-			// 2. Fetch prospectClients (HNI prospects created via Wizard / Proposals)
+			// 2. Fetch active prospectClients (excludes soft-archived inactive duplicates)
 			const prospectClientsList = await db
 				.select()
 				.from(schema.prospectClients)
-				.where(eq(schema.prospectClients.agentId, agentId))
+				.where(
+					and(
+						eq(schema.prospectClients.agentId, agentId),
+						ne(schema.prospectClients.state, "inactive"),
+					),
+				)
 				.orderBy(desc(schema.prospectClients.createdAt));
 
 			// 3. Fetch prospectProposals for this agent (to enrich leads with live proposal state)
@@ -625,8 +754,10 @@ export function registerAgentCapitalGainPart1Part1Routes(app: Express): void {
 					const tier = calculateTier(potentialVal, tags);
 
 					let stage = "new";
-					if (pc.state === "onboarded" || pc.state === "client") {
+					if (pc.state === "onboarded" || pc.state === "client" || pc.state === "converted") {
 						stage = "converted";
+					} else if (pc.state === "invited" || pc.state === "onboarding") {
+						stage = "contacted";
 					} else if (matchedProps.length > 0) {
 						stage = matchedProps.some((p) => p.status === "accepted") ? "negotiating" : "proposal_sent";
 					}
@@ -743,7 +874,12 @@ export function registerAgentCapitalGainPart1Part1Routes(app: Express): void {
 			const prospectClientsList = await db
 				.select()
 				.from(schema.prospectClients)
-				.where(eq(schema.prospectClients.agentId, agentId));
+				.where(
+					and(
+						eq(schema.prospectClients.agentId, agentId),
+						ne(schema.prospectClients.state, "inactive"),
+					),
+				);
 
 			let b2bLeads: any[] = [];
 			try {
@@ -773,11 +909,33 @@ export function registerAgentCapitalGainPart1Part1Routes(app: Express): void {
 				lost: 0,
 			};
 
+			const normalizePhone = (p?: string | null) =>
+				(p || "").replace(/\D/g, "").slice(-10);
+			const normalizeEmail = (e?: string | null) =>
+				(e || "").trim().toLowerCase();
+			const normalizeName = (n?: string | null) =>
+				(n || "").trim().replace(/\s+/g, " ").toLowerCase();
+
+			const seenPhones = new Set<string>();
+			const seenEmails = new Set<string>();
+			const seenNames = new Set<string>();
+
 			let totalValue = 0;
 			let convertedValue = 0;
+			let activeDealsCount = 0;
 			let hniCount = 0;
+			let dedupedTotal = 0;
 
 			leads.forEach((lead) => {
+				const pPhone = normalizePhone(lead.phone);
+				const pEmail = normalizeEmail(lead.email);
+				const pName = normalizeName(lead.name);
+				if (pName && seenNames.has(pName)) return;
+				if (pPhone) seenPhones.add(pPhone);
+				if (pEmail) seenEmails.add(pEmail);
+				if (pName) seenNames.add(pName);
+
+				dedupedTotal++;
 				const stage = lead.stage as keyof typeof stageCounts;
 				if (stageCounts.hasOwnProperty(stage)) {
 					stageCounts[stage]++;
@@ -788,6 +946,7 @@ export function registerAgentCapitalGainPart1Part1Routes(app: Express): void {
 				}
 				if (stage !== "lost" && stage !== "converted") {
 					totalValue += val;
+					if (val > 0) activeDealsCount++;
 				}
 				if (stage === "converted") {
 					convertedValue += val;
@@ -795,17 +954,52 @@ export function registerAgentCapitalGainPart1Part1Routes(app: Express): void {
 			});
 
 			prospectClientsList.forEach((pc) => {
+				const pcPhone = normalizePhone(pc.mobile);
+				const pcEmail = normalizeEmail(pc.email);
+				const pcName = normalizeName(pc.name);
+				if (
+					(pcPhone && seenPhones.has(pcPhone)) ||
+					(pcEmail && seenEmails.has(pcEmail)) ||
+					(pcName && seenNames.has(pcName))
+				) {
+					return;
+				}
+				if (pcPhone) seenPhones.add(pcPhone);
+				if (pcEmail) seenEmails.add(pcEmail);
+				if (pcName) seenNames.add(pcName);
+
+				dedupedTotal++;
 				hniCount++;
-				if (pc.state === "onboarded" || pc.state === "client") {
+				if (pc.state === "onboarded" || pc.state === "client" || pc.state === "converted") {
 					stageCounts.converted++;
 					convertedValue += 2500000;
+				} else if (pc.state === "invited" || pc.state === "onboarding") {
+					stageCounts.contacted++;
+					totalValue += 2500000;
+					activeDealsCount++;
 				} else {
 					stageCounts.new++;
 					totalValue += 2500000;
+					activeDealsCount++;
 				}
 			});
 
 			b2bLeads.forEach((b2b) => {
+				const bPhone = normalizePhone(b2b.primaryMobile);
+				const bEmail = normalizeEmail(b2b.primaryEmail);
+				const bName = normalizeName(b2b.primaryContactName || b2b.companyName);
+				if (
+					(bPhone && seenPhones.has(bPhone)) ||
+					(bEmail && seenEmails.has(bEmail)) ||
+					(bName && seenNames.has(bName))
+				) {
+					return;
+				}
+				if (bPhone) seenPhones.add(bPhone);
+				if (bEmail) seenEmails.add(bEmail);
+				if (bName) seenNames.add(bName);
+
+				dedupedTotal++;
 				hniCount++;
 				const st = b2b.status === "converted" ? "converted" : b2b.status === "contacted" ? "contacted" : "new";
 				if (stageCounts.hasOwnProperty(st)) {
@@ -814,13 +1008,14 @@ export function registerAgentCapitalGainPart1Part1Routes(app: Express): void {
 				const val = Number(b2b.investableSurplus) || 5000000;
 				if (st !== "converted") {
 					totalValue += val;
+					activeDealsCount++;
 				}
 				if (st === "converted") {
 					convertedValue += val;
 				}
 			});
 
-			const totalCount = leads.length + prospectClientsList.length + b2bLeads.length;
+			const totalCount = dedupedTotal;
 			const activeProposals = proposalsList.filter((p) => p.status === "sent" || p.status === "viewed");
 			const viewedProposals = proposalsList.filter((p) => (p.viewCount || 0) > 0);
 
@@ -842,7 +1037,9 @@ export function registerAgentCapitalGainPart1Part1Routes(app: Express): void {
 				avgDealValue:
 					stageCounts.converted > 0
 						? Math.round(convertedValue / stageCounts.converted)
-						: 0,
+						: activeDealsCount > 0
+							? Math.round(totalValue / activeDealsCount)
+							: 0,
 				pipelineValue: totalValue,
 				newLeadsCount: stageCounts.new,
 			};

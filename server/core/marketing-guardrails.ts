@@ -324,3 +324,12 @@ export function deduplicateUnifiedAudience<T extends AudienceDedupCandidate>(
 
 	return result;
 }
+
+export {
+	SEBI_MARKETING_LINTER_VERSION,
+	type SebiLintInput,
+	type SebiLintResult,
+	type SebiLintSeverity,
+	type SebiLintViolation,
+	lintMarketingCopy,
+} from "./sebi-marketing-linter";
