@@ -23,9 +23,15 @@ import {
   discoverCompanies,
   bulkEnrichBusinesses,
   buildFintekProICP,
-  ExploriumBusiness,
-  ExploriumEnrichment,
+  fetchBusinessDecisionMakerContacts,
+  type ExploriumBusiness,
+  type ExploriumEnrichment,
+  type ExploriumProspectContact,
 } from "./explorium-service";
+import {
+  normalizeEmailAddress,
+  normalizeIndianMobile,
+} from "./director-contact-logic";
 import { logger } from "../logger";
 
 // ── Config ────────────────────────────────────────────────────────────────────
@@ -79,9 +85,14 @@ function deriveLeadScore(quality: string, enrichment: ExploriumEnrichment | null
 function buildProspectLeadValues(
   business: ExploriumBusiness,
   enrichment: ExploriumEnrichment | null,
+  contacts: ExploriumProspectContact[] = [],
 ) {
   const quality = deriveLeadQuality(enrichment, business);
   const score = deriveLeadScore(quality, enrichment);
+  const primaryContact =
+    contacts.find((c) => normalizeIndianMobile(c.mobile || "") && normalizeEmailAddress(c.email)) ??
+    contacts.find((c) => normalizeIndianMobile(c.mobile || "") || normalizeEmailAddress(c.email)) ??
+    null;
 
   return {
     companyName: business.name,
@@ -93,6 +104,12 @@ function buildProspectLeadValues(
     employeeCount: business.employee_count ?? enrichment?.firmographics?.employee_count,
     annualRevenue: enrichment?.financials?.revenue
       ? String(enrichment.financials.revenue)
+      : null,
+    primaryContactName: primaryContact?.fullName ?? null,
+    primaryContactDesignation: primaryContact?.jobTitle ?? null,
+    primaryEmail: normalizeEmailAddress(primaryContact?.email),
+    primaryMobile: primaryContact?.mobile
+      ? normalizeIndianMobile(primaryContact.mobile)
       : null,
     leadQuality: quality,
     leadScore: score,
@@ -201,11 +218,16 @@ export async function discoverAndIngestLeadsNightly(
         enrichmentMap.set(e.business_id, e);
       }
 
-      // Upsert to DB
+      // Upsert to DB (including non-fatal decision-maker contact lookup)
       for (const business of newBusinesses) {
         try {
           const enrichment = enrichmentMap.get(business.business_id) ?? null;
-          const values = buildProspectLeadValues(business, enrichment);
+          const contacts = await fetchBusinessDecisionMakerContacts({
+            businessId: business.business_id,
+            companyName: business.name,
+            domain: business.domain ?? business.website,
+          });
+          const values = buildProspectLeadValues(business, enrichment, contacts);
 
           await db
             .insert(prospectLeads)

@@ -24,6 +24,16 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { Link } from "wouter";
 import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
 	Trophy,
 	TrendingUp,
 	IndianRupee,
@@ -41,15 +51,27 @@ import {
 	MapPin,
 	Briefcase,
 	Flame,
+	Mail,
+	Phone,
+	Pencil,
+	Sparkles,
+	Loader2,
 } from "lucide-react";
 
 interface ScoredProspect {
 	id: string;
+	origin?: "prospect_lead" | "agent_lead" | "prospect_client";
 	companyName: string | null;
+	primaryContactName?: string | null;
+	primaryContactDesignation?: string | null;
+	primaryEmail?: string | null;
+	primaryMobile?: string | null;
 	cin: string | null;
+	pan?: string | null;
 	city: string | null;
 	state: string | null;
 	industrySegment: string | null;
+	notes?: string | null;
 	compositeScore: number;
 	wealthScore: number;
 	activityScore: number;
@@ -122,6 +144,164 @@ export default function AgentHniLeaderboard() {
 		"compositeScore" | "wealthScore" | "investableSurplus" | "estimatedNetworth"
 	>("compositeScore");
 	const [limit, setLimit] = useState(200);
+	const [enrichingId, setEnrichingId] = useState<string | null>(null);
+	const [editDialogOpen, setEditDialogOpen] = useState(false);
+	const [editForm, setEditForm] = useState({
+		id: "",
+		origin: "prospect_lead" as "prospect_lead" | "agent_lead" | "prospect_client",
+		companyName: "",
+		contactName: "",
+		email: "",
+		mobile: "",
+		cin: "",
+		pan: "",
+		city: "",
+		state: "",
+		investableSurplus: "",
+		leadQuality: "warm",
+		notes: "",
+	});
+
+	const openEditProspect = (p: ScoredProspect) => {
+		setEditForm({
+			id: p.id,
+			origin: p.origin || "prospect_lead",
+			companyName: p.companyName || "",
+			contactName: p.primaryContactName || "",
+			email: p.primaryEmail || "",
+			mobile: p.primaryMobile && !p.primaryMobile.startsWith("+XXXX") ? p.primaryMobile : "",
+			cin: p.cin || "",
+			pan: p.pan || "",
+			city: p.city || "",
+			state: p.state || "",
+			investableSurplus: p.investableSurplus ? String(p.investableSurplus) : "",
+			leadQuality: p.leadQuality || "warm",
+			notes: p.notes || "",
+		});
+		setEditDialogOpen(true);
+	};
+
+	const invalidateProspectCaches = () => {
+		qc.invalidateQueries({
+			queryKey: ["/api/agent-wizard/prospects/top-ranked"],
+		});
+		qc.invalidateQueries({ queryKey: ["/api/agent/leads"] });
+		qc.invalidateQueries({ queryKey: ["/api/agent/leads/stats"] });
+		qc.invalidateQueries({ queryKey: ["/api/agent/clients"] });
+		qc.invalidateQueries({ queryKey: ["/api/agent/marketing/clients"] });
+	};
+
+	const batchEnrichMutation = useMutation({
+		mutationFn: async () => {
+			const res = await apiRequest("/api/agent-wizard/prospects/enrich-contacts", {
+				method: "POST",
+				body: JSON.stringify({ limit: 50 }),
+			});
+			return res;
+		},
+		onSuccess: (res: {
+			data?: {
+				processed?: number;
+				emailsPopulated?: number;
+				mobilesPopulated?: number;
+			};
+		}) => {
+			invalidateProspectCaches();
+			toast({
+				title: "Contact enrichment complete",
+				description: `Checked ${res?.data?.processed ?? 0} lead(s): populated ${res?.data?.emailsPopulated ?? 0} email(s) and ${res?.data?.mobilesPopulated ?? 0} mobile number(s).`,
+			});
+		},
+		onError: (err: unknown) =>
+			toast({
+				title: "Enrichment failed",
+				description: err instanceof Error ? err.message : "Could not enrich contacts",
+				variant: "destructive",
+			}),
+	});
+
+	const singleEnrichMutation = useMutation({
+		mutationFn: async (prospectId: string) => {
+			setEnrichingId(prospectId);
+			return apiRequest(`/api/agent-wizard/prospects/${prospectId}/enrich-contact`, {
+				method: "POST",
+				body: JSON.stringify({}),
+			});
+		},
+		onSuccess: (res: {
+			data?: {
+				enriched?: boolean;
+				email?: string | null;
+				phone?: string | null;
+				emailsPopulated?: boolean;
+				mobilesPopulated?: boolean;
+			};
+		}) => {
+			invalidateProspectCaches();
+			if (res?.data?.email && editDialogOpen && !editForm.email) {
+				setEditForm((f) => ({ ...f, email: res.data?.email || f.email }));
+			}
+			if (res?.data?.phone && editDialogOpen && !editForm.mobile) {
+				setEditForm((f) => ({ ...f, mobile: res.data?.phone || f.mobile }));
+			}
+			toast({
+				title: res?.data?.enriched ? "Contact populated" : "No new contact found",
+				description: res?.data?.enriched
+					? `Email: ${res.data.emailsPopulated ? "added" : "kept"} • Mobile: ${res.data.mobilesPopulated ? "added" : "kept"}`
+					: "External registries returned no new email/mobile — you can edit it manually.",
+			});
+		},
+		onError: (err: unknown) =>
+			toast({
+				title: "Enrichment error",
+				description: err instanceof Error ? err.message : "Please try again",
+				variant: "destructive",
+			}),
+		onSettled: () => setEnrichingId(null),
+	});
+
+	const updateProspectMutation = useMutation({
+		mutationFn: async () => {
+			const payload: Record<string, unknown> = {
+				email: editForm.email,
+				mobile: editForm.mobile,
+				notes: editForm.notes,
+			};
+			if (editForm.origin === "prospect_lead") {
+				payload.companyName = editForm.companyName;
+				payload.contactName = editForm.contactName;
+				payload.cin = editForm.cin;
+				payload.city = editForm.city;
+				payload.state = editForm.state;
+				payload.investableSurplus = editForm.investableSurplus;
+				payload.leadQuality = editForm.leadQuality;
+			} else if (editForm.origin === "prospect_client") {
+				payload.name = editForm.companyName || editForm.contactName;
+				payload.pan = editForm.pan;
+			} else {
+				payload.name = editForm.companyName || editForm.contactName;
+				payload.potentialValue = editForm.investableSurplus;
+			}
+			return apiRequest(`/api/agent-wizard/prospects/${editForm.id}`, {
+				method: "PATCH",
+				body: JSON.stringify(payload),
+			});
+		},
+		onSuccess: () => {
+			invalidateProspectCaches();
+			setEditDialogOpen(false);
+			toast({
+				title: "Prospect updated",
+				description: "Email, mobile, and prospect details saved.",
+			});
+		},
+		onError: (err: unknown) =>
+			toast({
+				title: "Failed to save prospect",
+				description: err instanceof Error ? err.message : "Please check your inputs",
+				variant: "destructive",
+			}),
+	});
 
 	const { data, isLoading, refetch } = useQuery<{
 		success: boolean;
@@ -197,9 +377,23 @@ export default function AgentHniLeaderboard() {
 						Prospects ranked by AI-computed wealth + composite score
 					</p>
 				</div>
-				<div className="flex gap-2">
+				<div className="flex flex-wrap gap-2">
 					<Button variant="outline" size="sm" onClick={() => refetch()}>
 						<RefreshCw className="h-4 w-4 mr-1" /> Refresh
+					</Button>
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={() => batchEnrichMutation.mutate()}
+						disabled={batchEnrichMutation.isPending}
+						data-testid="button-populate-contacts"
+					>
+						{batchEnrichMutation.isPending ? (
+							<Loader2 className="h-4 w-4 mr-1 animate-spin" />
+						) : (
+							<Sparkles className="h-4 w-4 mr-1 text-emerald-500" />
+						)}
+						Populate Emails &amp; Mobiles
 					</Button>
 					<Button
 						size="sm"
@@ -386,6 +580,13 @@ export default function AgentHniLeaderboard() {
 													)}
 												</div>
 												<div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5 flex-wrap">
+													{p.primaryContactName &&
+														p.primaryContactName.toLowerCase() !==
+															(p.companyName || "").toLowerCase() && (
+															<span className="font-medium text-foreground/80">
+																{p.primaryContactName}
+															</span>
+														)}
 													{p.city && (
 														<span className="flex items-center gap-1">
 															<MapPin className="h-3 w-3" />
@@ -398,6 +599,35 @@ export default function AgentHniLeaderboard() {
 															<Briefcase className="h-3 w-3" />
 															{p.industrySegment}
 														</span>
+													)}
+												</div>
+												<div className="flex items-center gap-2 text-xs mt-1 flex-wrap">
+													{p.primaryEmail ? (
+														<span className="inline-flex items-center gap-1 text-muted-foreground">
+															<Mail className="h-3 w-3 text-blue-500" />
+															{p.primaryEmail}
+														</span>
+													) : (
+														<Badge
+															variant="outline"
+															className="text-[10px] py-0 px-1.5 text-amber-600 border-amber-500/40"
+														>
+															No email
+														</Badge>
+													)}
+													{p.primaryMobile &&
+													!p.primaryMobile.startsWith("+XXXX") ? (
+														<span className="inline-flex items-center gap-1 text-muted-foreground">
+															<Phone className="h-3 w-3 text-emerald-500" />
+															{p.primaryMobile}
+														</span>
+													) : (
+														<Badge
+															variant="outline"
+															className="text-[10px] py-0 px-1.5 text-amber-600 border-amber-500/40"
+														>
+															No mobile
+														</Badge>
 													)}
 												</div>
 											</div>
@@ -431,15 +661,42 @@ export default function AgentHniLeaderboard() {
 													{fmt(p.investableSurplus)}
 												</p>
 											</div>
-											<Link href={`/agent/prospects/${p.id}`}>
+											<div className="flex items-center gap-1">
+												<Button
+													variant="ghost"
+													size="icon"
+													className="h-8 w-8 flex-shrink-0 text-emerald-600"
+													title="Auto-enrich email & mobile"
+													disabled={singleEnrichMutation.isPending && enrichingId === p.id}
+													onClick={() => singleEnrichMutation.mutate(p.id)}
+													data-testid={`button-enrich-prospect-${p.id}`}
+												>
+													{singleEnrichMutation.isPending && enrichingId === p.id ? (
+														<Loader2 className="h-4 w-4 animate-spin" />
+													) : (
+														<Sparkles className="h-4 w-4" />
+													)}
+												</Button>
 												<Button
 													variant="ghost"
 													size="icon"
 													className="h-8 w-8 flex-shrink-0"
+													title="Edit prospect"
+													onClick={() => openEditProspect(p)}
+													data-testid={`button-edit-prospect-${p.id}`}
 												>
-													<ChevronRight className="h-4 w-4" />
+													<Pencil className="h-4 w-4" />
 												</Button>
-											</Link>
+												<Link href={`/agent/prospects/${p.id}`}>
+													<Button
+														variant="ghost"
+														size="icon"
+														className="h-8 w-8 flex-shrink-0"
+													>
+														<ChevronRight className="h-4 w-4" />
+													</Button>
+												</Link>
+											</div>
 										</div>
 									</div>
 								);
@@ -488,6 +745,206 @@ export default function AgentHniLeaderboard() {
 					</div>
 				</CardContent>
 			</Card>
+
+			<Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
+				<DialogContent className="max-w-lg">
+					<DialogHeader>
+						<div className="flex items-center justify-between gap-2 pr-6">
+							<div>
+								<DialogTitle>Edit Prospect</DialogTitle>
+								<DialogDescription>
+									Update contact email, mobile number, and profile details
+								</DialogDescription>
+							</div>
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								disabled={singleEnrichMutation.isPending || !editForm.id}
+								onClick={() => singleEnrichMutation.mutate(editForm.id)}
+								data-testid="button-dialog-auto-enrich"
+							>
+								{singleEnrichMutation.isPending ? (
+									<Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+								) : (
+									<Sparkles className="h-3.5 w-3.5 mr-1 text-emerald-500" />
+								)}
+								Auto-Fetch
+							</Button>
+						</div>
+					</DialogHeader>
+					<div className="space-y-3 py-2">
+						<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+							<div className="space-y-1">
+								<Label htmlFor="prospect-edit-company">
+									{editForm.origin === "prospect_lead" ? "Company Name *" : "Full Name *"}
+								</Label>
+								<Input
+									id="prospect-edit-company"
+									value={editForm.companyName}
+									onChange={(e) =>
+										setEditForm({ ...editForm, companyName: e.target.value })
+									}
+									data-testid="input-prospect-edit-name"
+								/>
+							</div>
+							{editForm.origin === "prospect_lead" && (
+								<div className="space-y-1">
+									<Label htmlFor="prospect-edit-contact">Contact Person</Label>
+									<Input
+										id="prospect-edit-contact"
+										value={editForm.contactName}
+										onChange={(e) =>
+											setEditForm({ ...editForm, contactName: e.target.value })
+										}
+										placeholder="Director / MD name"
+									/>
+								</div>
+							)}
+						</div>
+						<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+							<div className="space-y-1">
+								<Label htmlFor="prospect-edit-email">Email ID</Label>
+								<Input
+									id="prospect-edit-email"
+									type="email"
+									value={editForm.email}
+									onChange={(e) =>
+										setEditForm({ ...editForm, email: e.target.value })
+									}
+									placeholder="name@company.com"
+									data-testid="input-prospect-edit-email"
+								/>
+							</div>
+							<div className="space-y-1">
+								<Label htmlFor="prospect-edit-mobile">Mobile Number</Label>
+								<Input
+									id="prospect-edit-mobile"
+									value={editForm.mobile}
+									onChange={(e) =>
+										setEditForm({ ...editForm, mobile: e.target.value })
+									}
+									placeholder="+919876543210"
+									data-testid="input-prospect-edit-mobile"
+								/>
+							</div>
+						</div>
+						<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+							{editForm.origin === "prospect_lead" ? (
+								<div className="space-y-1">
+									<Label htmlFor="prospect-edit-cin">CIN / LLPIN</Label>
+									<Input
+										id="prospect-edit-cin"
+										value={editForm.cin}
+										onChange={(e) =>
+											setEditForm({ ...editForm, cin: e.target.value.toUpperCase() })
+										}
+										placeholder="U72900KA2015PTC081234"
+									/>
+								</div>
+							) : (
+								<div className="space-y-1">
+									<Label htmlFor="prospect-edit-pan">PAN</Label>
+									<Input
+										id="prospect-edit-pan"
+										value={editForm.pan}
+										onChange={(e) =>
+											setEditForm({ ...editForm, pan: e.target.value.toUpperCase() })
+										}
+										placeholder="ABCDE1234F"
+									/>
+								</div>
+							)}
+							<div className="space-y-1">
+								<Label htmlFor="prospect-edit-surplus">
+									Investable Surplus / Value (₹)
+								</Label>
+								<Input
+									id="prospect-edit-surplus"
+									type="number"
+									value={editForm.investableSurplus}
+									onChange={(e) =>
+										setEditForm({
+											...editForm,
+											investableSurplus: e.target.value,
+										})
+									}
+									placeholder="5000000"
+								/>
+							</div>
+						</div>
+						{editForm.origin === "prospect_lead" && (
+							<div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+								<div className="space-y-1">
+									<Label htmlFor="prospect-edit-city">City</Label>
+									<Input
+										id="prospect-edit-city"
+										value={editForm.city}
+										onChange={(e) =>
+											setEditForm({ ...editForm, city: e.target.value })
+										}
+									/>
+								</div>
+								<div className="space-y-1">
+									<Label htmlFor="prospect-edit-state">State</Label>
+									<Input
+										id="prospect-edit-state"
+										value={editForm.state}
+										onChange={(e) =>
+											setEditForm({ ...editForm, state: e.target.value })
+										}
+									/>
+								</div>
+								<div className="space-y-1">
+									<Label>Quality</Label>
+									<Select
+										value={editForm.leadQuality}
+										onValueChange={(v) =>
+											setEditForm({ ...editForm, leadQuality: v })
+										}
+									>
+										<SelectTrigger>
+											<SelectValue />
+										</SelectTrigger>
+										<SelectContent>
+											<SelectItem value="hot">Hot</SelectItem>
+											<SelectItem value="warm">Warm</SelectItem>
+											<SelectItem value="cold">Cold</SelectItem>
+										</SelectContent>
+									</Select>
+								</div>
+							</div>
+						)}
+						<div className="space-y-1">
+							<Label htmlFor="prospect-edit-notes">Notes</Label>
+							<Textarea
+								id="prospect-edit-notes"
+								value={editForm.notes}
+								onChange={(e) =>
+									setEditForm({ ...editForm, notes: e.target.value })
+								}
+								rows={3}
+								data-testid="textarea-prospect-edit-notes"
+							/>
+						</div>
+					</div>
+					<DialogFooter>
+						<Button variant="outline" onClick={() => setEditDialogOpen(false)}>
+							Cancel
+						</Button>
+						<Button
+							onClick={() => updateProspectMutation.mutate()}
+							disabled={!editForm.companyName.trim() || updateProspectMutation.isPending}
+							data-testid="button-save-prospect"
+						>
+							{updateProspectMutation.isPending && (
+								<Loader2 className="h-4 w-4 mr-2 animate-spin" />
+							)}
+							Save Prospect
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 		</div>
 	);
 }

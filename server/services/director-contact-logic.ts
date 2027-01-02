@@ -48,6 +48,35 @@ export type MobileStatus =
 /** Which external provider supplied the director data */
 export type DirectorDataSource = "credhive" | "probe42";
 
+/** Status of a director's normalized email address */
+export type EmailStatus = "found" | "not_found" | "invalid" | "duplicate";
+
+const PLACEHOLDER_EMAIL_DOMAINS = new Set([
+  "example.com",
+  "example.org",
+  "example.net",
+  "test.com",
+  "mailinator.com",
+]);
+
+/**
+ * Purpose: Normalize and validate a business or personal email address.
+ * Inputs: raw - Raw email string (nullable/optional).
+ * Outputs: Trimmed lowercase email address, or null if empty, malformed, or placeholder.
+ * Edge cases: Rejects "na", "none", "null", missing TLD, whitespace, and @example.com placeholders.
+ */
+export function normalizeEmailAddress(raw?: string | null): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed || ["na", "n/a", "none", "null", "-"].includes(trimmed)) {
+    return null;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) return null;
+  const domain = trimmed.split("@")[1];
+  if (!domain || PLACEHOLDER_EMAIL_DOMAINS.has(domain)) return null;
+  return trimmed;
+}
+
 // ── Indian mobile normaliser ───────────────────────────────────────────────────
 
 /**
@@ -140,6 +169,8 @@ export interface ScoredDirector extends DirectorInput {
   mobileRaw?: string;
   mobileNormalized?: string;
   mobileStatus: MobileStatus;
+  emailNormalized?: string;
+  emailStatus: EmailStatus;
   contactSource: DirectorDataSource;
   /** ISO timestamp of the provider fetch that returned this director */
   credhiveLookupAt: string;
@@ -153,9 +184,9 @@ export interface DirectorContactTier {
   name: string;
   designation: string;
   decisionMakerScore: number;
-  mobile: string;
-  mobileRaw: string;
-  email?: string;
+  mobile: string | null;
+  mobileRaw?: string | null;
+  email?: string | null;
   source: DirectorDataSource;
   credhiveLookupAt: string;
 }
@@ -202,6 +233,8 @@ export function runDirectorContactPipeline(
         mobileRaw: d.mobile,
         mobileNormalized: undefined as string | undefined,
         mobileStatus: "not_found" as MobileStatus,
+        emailNormalized: undefined as string | undefined,
+        emailStatus: "not_found" as EmailStatus,
         contactSource: source,
         credhiveLookupAt: lookupAt,
       };
@@ -222,27 +255,71 @@ export function runDirectorContactPipeline(
   // Step 3: Assign priorityRank
   sorted.forEach((d, i) => { d.priorityRank = i + 1; });
 
-  // Step 4 + 5: Validate and deduplicate mobiles
+  // Step 4 + 5: Validate and deduplicate mobiles and emails
   const seenMobiles = new Set<string>();
+  const seenEmails = new Set<string>();
   const validated: ScoredDirector[] = sorted.map((d) => {
-    const raw = d.mobileRaw;
+    const rawMobile = d.mobileRaw;
+    let mobileNormalized: string | undefined;
+    let mobileStatus: MobileStatus = "not_found";
 
-    if (!raw) return { ...d, mobileStatus: "not_found" as MobileStatus };
-
-    const normalized = normalizeIndianMobile(raw);
-
-    if (!normalized) return { ...d, mobileStatus: "invalid" as MobileStatus };
-
-    if (seenMobiles.has(normalized)) {
-      return { ...d, mobileNormalized: normalized, mobileStatus: "duplicate" as MobileStatus };
+    if (rawMobile) {
+      const normalized = normalizeIndianMobile(rawMobile);
+      if (!normalized) {
+        mobileStatus = "invalid";
+      } else if (seenMobiles.has(normalized)) {
+        mobileNormalized = normalized;
+        mobileStatus = "duplicate";
+      } else {
+        seenMobiles.add(normalized);
+        mobileNormalized = normalized;
+        mobileStatus = "found";
+      }
     }
 
-    seenMobiles.add(normalized);
-    return { ...d, mobileNormalized: normalized, mobileStatus: "found" as MobileStatus };
+    const rawEmail = d.email;
+    let emailNormalized: string | undefined;
+    let emailStatus: EmailStatus = "not_found";
+
+    if (rawEmail) {
+      const normalizedEmail = normalizeEmailAddress(rawEmail);
+      if (!normalizedEmail) {
+        emailStatus = "invalid";
+      } else if (seenEmails.has(normalizedEmail)) {
+        emailNormalized = normalizedEmail;
+        emailStatus = "duplicate";
+      } else {
+        seenEmails.add(normalizedEmail);
+        emailNormalized = normalizedEmail;
+        emailStatus = "found";
+      }
+    }
+
+    return {
+      ...d,
+      mobileNormalized,
+      mobileStatus,
+      emailNormalized,
+      emailStatus,
+    };
   });
 
-  // Step 6: Filter contactable
-  const contactable = validated.filter((d) => d.mobileStatus === "found");
+  // Step 6: Filter contactable (either valid unique mobile OR valid unique email)
+  // Prioritize directors with mobile (+15) and email (+8) while respecting decision-maker rank
+  const contactable = validated
+    .filter((d) => d.mobileStatus === "found" || d.emailStatus === "found")
+    .sort((a, b) => {
+      const rankA =
+        a.decisionMakerScore +
+        (a.mobileStatus === "found" ? 15 : 0) +
+        (a.emailStatus === "found" ? 8 : 0);
+      const rankB =
+        b.decisionMakerScore +
+        (b.mobileStatus === "found" ? 15 : 0) +
+        (b.emailStatus === "found" ? 8 : 0);
+      if (rankB !== rankA) return rankB - rankA;
+      return a.priorityRank - b.priorityRank;
+    });
 
   // Step 7: Assign tiers
   const tierNames: ContactTier[] = ["primary", "secondary", "tertiary"];
@@ -252,9 +329,9 @@ export function runDirectorContactPipeline(
     name: d.name,
     designation: d.designation,
     decisionMakerScore: d.decisionMakerScore,
-    mobile: d.mobileNormalized!,
-    mobileRaw: d.mobileRaw!,
-    email: d.email,
+    mobile: d.mobileStatus === "found" ? d.mobileNormalized ?? null : null,
+    mobileRaw: d.mobileRaw ?? null,
+    email: d.emailStatus === "found" ? d.emailNormalized ?? null : null,
     source,
     credhiveLookupAt: lookupAt,
   }));

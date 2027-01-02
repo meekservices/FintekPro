@@ -321,11 +321,13 @@ export default function AgentLeadPipeline() {
 	});
 
 	const [showEditLead, setShowEditLead] = useState(false);
+	const [isEnrichingEditLead, setIsEnrichingEditLead] = useState(false);
 	const [editLead, setEditLead] = useState({
 		id: "",
 		name: "",
 		email: "",
 		phone: "",
+		pan: "",
 		stage: "new" as Lead["stage"],
 		source: "referral",
 		potentialValue: "",
@@ -340,7 +342,8 @@ export default function AgentLeadPipeline() {
 			id: lead.id,
 			name: lead.name || "",
 			email: lead.email || "",
-			phone: lead.phone || "",
+			phone: lead.phone && !lead.phone.startsWith("+XXXX") ? lead.phone : "",
+			pan: lead.pan || "",
 			stage: lead.stage || "new",
 			source: lead.source || "referral",
 			potentialValue: lead.potentialValue ? String(lead.potentialValue) : "",
@@ -352,6 +355,47 @@ export default function AgentLeadPipeline() {
 		setShowEditLead(true);
 	};
 
+	const handleAutoEnrichEditLead = async () => {
+		if (!editLead.id) return;
+		setIsEnrichingEditLead(true);
+		try {
+			const res = await apiRequest(
+				`/api/agent-wizard/prospects/${editLead.id}/enrich-contact`,
+				{ method: "POST", body: JSON.stringify({}) },
+			);
+			const data = res?.data;
+			if (data?.email || data?.phone) {
+				setEditLead((prev) => ({
+					...prev,
+					email: prev.email || data.email || "",
+					phone: prev.phone || data.phone || "",
+				}));
+			}
+			queryClient.invalidateQueries({ queryKey: ["/api/agent/leads"] });
+			queryClient.invalidateQueries({ queryKey: ["/api/agent/clients"] });
+			queryClient.invalidateQueries({
+				queryKey: ["/api/agent-wizard/prospects/top-ranked"],
+			});
+			toast({
+				title: data?.enriched
+					? "Email & Mobile Updated"
+					: "No New Contact Found",
+				description: data?.enriched
+					? "Populated discovered contact details into the form. Click Save Changes to persist any manual edits."
+					: "External registries returned no new email/mobile — you can enter them manually below.",
+			});
+		} catch (err: unknown) {
+			toast({
+				title: "Enrichment Failed",
+				description:
+					err instanceof Error ? err.message : "Could not fetch contact info",
+				variant: "destructive",
+			});
+		} finally {
+			setIsEnrichingEditLead(false);
+		}
+	};
+
 	const updateLeadMutation = useMutation({
 		mutationFn: async (data: typeof editLead) => {
 			const res = await apiRequest(`/api/agent/leads/${data.id}`, {
@@ -361,6 +405,7 @@ export default function AgentLeadPipeline() {
 					name: data.name,
 					email: data.email,
 					phone: data.phone,
+					pan: data.pan || undefined,
 					stage: data.stage,
 					source: data.source,
 					potentialValue: data.potentialValue,
@@ -375,6 +420,13 @@ export default function AgentLeadPipeline() {
 		onSuccess: (data: any) => {
 			queryClient.invalidateQueries({ queryKey: ["/api/agent/leads"] });
 			queryClient.invalidateQueries({ queryKey: ["/api/agent/leads/stats"] });
+			queryClient.invalidateQueries({ queryKey: ["/api/agent/clients"] });
+			queryClient.invalidateQueries({
+				queryKey: ["/api/agent/marketing/clients"],
+			});
+			queryClient.invalidateQueries({
+				queryKey: ["/api/agent-wizard/prospects/top-ranked"],
+			});
 			setShowEditLead(false);
 			if (data?.data) {
 				setSelectedLead(data.data);
@@ -409,6 +461,13 @@ export default function AgentLeadPipeline() {
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: ["/api/agent/leads"] });
 			queryClient.invalidateQueries({ queryKey: ["/api/agent/leads/stats"] });
+			queryClient.invalidateQueries({ queryKey: ["/api/agent/clients"] });
+			queryClient.invalidateQueries({
+				queryKey: ["/api/agent/marketing/clients"],
+			});
+			queryClient.invalidateQueries({
+				queryKey: ["/api/agent-wizard/prospects/top-ranked"],
+			});
 			setSelectedLead(null);
 			setShowEditLead(false);
 			toast({
@@ -1958,10 +2017,30 @@ export default function AgentLeadPipeline() {
 				<Dialog open={showEditLead} onOpenChange={setShowEditLead}>
 					<DialogContent className="bg-background border-border text-foreground max-w-lg">
 						<DialogHeader>
-							<DialogTitle className="text-xl">Edit Lead</DialogTitle>
-							<DialogDescription className="text-muted-foreground">
-								Modify prospect details and pipeline stage
-							</DialogDescription>
+							<div className="flex items-center justify-between gap-2 pr-6">
+								<div>
+									<DialogTitle className="text-xl">Edit Lead</DialogTitle>
+									<DialogDescription className="text-muted-foreground">
+										Modify prospect details, email/mobile, and pipeline stage
+									</DialogDescription>
+								</div>
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									onClick={handleAutoEnrichEditLead}
+									disabled={isEnrichingEditLead || !editLead.id}
+									className="border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/10 shrink-0"
+									data-testid="button-auto-enrich-edit-lead"
+								>
+									{isEnrichingEditLead ? (
+										<Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+									) : (
+										<Sparkles className="h-3.5 w-3.5 mr-1" />
+									)}
+									Auto-Enrich
+								</Button>
+							</div>
 						</DialogHeader>
 						<div className="space-y-4 mt-4">
 							<div>
@@ -2104,6 +2183,24 @@ export default function AgentLeadPipeline() {
 										data-testid="input-edit-lead-followup"
 									/>
 								</div>
+							</div>
+							<div>
+								<Label htmlFor="edit-pan" className="text-muted-foreground">
+									PAN (optional)
+								</Label>
+								<Input
+									id="edit-pan"
+									value={editLead.pan}
+									onChange={(e) =>
+										setEditLead({
+											...editLead,
+											pan: e.target.value.toUpperCase(),
+										})
+									}
+									className="mt-1 bg-card border-border"
+									placeholder="ABCDE1234F"
+									data-testid="input-edit-lead-pan"
+								/>
 							</div>
 							<div>
 								<Label htmlFor="edit-notes" className="text-muted-foreground">

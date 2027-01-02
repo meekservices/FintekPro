@@ -920,9 +920,7 @@ router.post(
 				status: "success",
 			});
 
-			res.json(
-				apiResponse.success(res, result),
-			);
+			return apiResponse.success(res, result);
 		} catch (err: any) {
 			apiResponse.serverError(res, err.message ?? "Contact enrichment failed");
 		}
@@ -949,9 +947,7 @@ router.post(
 				status: "success",
 			});
 
-			res.json(
-				apiResponse.success(res, result),
-			);
+			return apiResponse.success(res, result);
 		} catch (err: any) {
 			apiResponse.serverError(res, err.message ?? "Contact enrichment failed");
 		}

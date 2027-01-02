@@ -1,303 +1,494 @@
 /**
- * Prospect Contact Enricher
+ * Prospect Contact Enricher (v3.1)
  *
  * Purpose:
- *   Entry point for director-contact enrichment on a prospect_lead.
- *   Delegates the full pipeline to DirectorContactService, which implements
- *   the correct algorithm:
- *     Score ALL directors → validate mobiles → deduplicate → filter
- *     contactable → assign Primary / Secondary / Tertiary to the
- *     highest-ranked contactable decision-makers.
- *
- * Trigger:
- *   Called by lead-assignment-engine.ts after every successful geo-assignment.
- *   Also callable standalone for batch re-enrichment via
- *   POST /api/admin/prospects/:id/enrich-contacts.
- *
- * Data written to prospect_leads (via DirectorContactService._persistResult):
- *   primary_contact_name / primary_mobile / primary_contact_designation / primary_contact_din
- *   secondary_contact_name / secondary_mobile / secondary_contact_designation / secondary_contact_din
- *   tertiary_contact_name / tertiary_mobile / tertiary_contact_designation / tertiary_contact_din
- *   directors     — full scored universe including mobileStatus for "Other Directors"
- *   enriched_at   — timestamp of this enrichment run
- *   enrichment_sources — appended with "credhive"
+ *   Multi-source contact enrichment orchestrator for `prospect_leads`:
+ *   1. If CIN or primaryEmail is missing, run `leadMcaEnrichmentService.enrichLead()`
+ *      to resolve CIN from company name and capture statutory MCA21 / Probe42 / CredHive email.
+ *   2. If CIN is present, run `directorContactService.getBestDirectorContacts()`
+ *      to rank all directors and populate Primary/Secondary/Tertiary tiers (email + mobile).
+ *   3. If primaryEmail or primaryMobile is STILL missing (or masked `+XXXX...`),
+ *      query Explorium `fetchBusinessDecisionMakerContacts()` and non-destructively backfill.
  *
  * GCR compliance:
- *   - Layered: DirectorContactService owns all DB writes (Drizzle only).
- *   - Idempotent: re-runnable; existing valid contacts are preserved by the service.
- *   - Explainability: full enrichment metadata on every result object.
- *   - Observability: structured logs for every enrichment attempt.
- *   - Self-healing: CredHive retries are handled inside credhive-service.ts;
- *     enrichment failure does NOT block lead assignment.
- *   - PAN/contact masking: mobile/email masked in logs per FASP-AI §Security.
- *   - Provider chain: CredHive (primary) → Probe42 (fallback). If both fail,
- *     enrichment returns lookup_error but lead assignment is NOT blocked.
+ *   - Drizzle ORM only.
+ *   - Non-destructive: never overwrites valid existing emails/phones with null.
+ *   - Masked phones/emails in all structured logs.
+ *   - Self-healing: provider failures never throw or block callers.
  */
 
-import { db } from "../db";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import { prospectLeads } from "@shared/schema";
-import { eq } from "drizzle-orm";
+import { db } from "../db";
 import { logger } from "../logger";
-import { directorContactService } from "./director-contact-service";
-import type { DirectorContactResult, ContactTier, DirectorDataSource } from "./director-contact-service";
+import {
+	directorContactService,
+	normalizeEmailAddress,
+	normalizeIndianMobile,
+} from "./director-contact-service";
+import type {
+	ContactTier,
+	DirectorContactResult,
+	DirectorDataSource,
+} from "./director-contact-service";
+import { fetchBusinessDecisionMakerContacts } from "./explorium-service";
+import { leadMcaEnrichmentService } from "./lead-mca-enrichment-service";
 
-// Re-export for consumers that import from this module
 export type { DirectorContactResult, ContactTier };
 
-// ── Engine version ─────────────────────────────────────────────────────────────
-
-const ENGINE_VERSION = "prospect-contact-enricher-v3.0";
-
-// ── Public Result type ─────────────────────────────────────────────────────────
-// Thin wrapper used by the lead assignment engine and admin routes.
+const ENGINE_VERSION = "prospect-contact-enricher-v3.1";
 
 export interface ContactEnrichmentResult {
-  leadId: string;
-  cin: string | null;
-  enriched: boolean;
-  enrichmentStatus: "success" | "partial" | "no_contacts" | "lookup_error" | "skipped";
-  // Tier summary (for callers that need a quick view)
-  primaryContactName: string | null;
-  primaryMobile: string | null;
-  primaryContactDesignation: string | null;
-  primaryContactDin: string | null;
-  secondaryContactName: string | null;
-  secondaryMobile: string | null;
-  secondaryContactDesignation: string | null;
-  secondaryContactDin: string | null;
-  tertiaryContactName: string | null;
-  tertiaryMobile: string | null;
-  tertiaryContactDesignation: string | null;
-  tertiaryContactDin: string | null;
-  // Metrics
-  directorsFound: number;
-  contactableDirectors: number;
-  /** Which external provider successfully returned director data */
-  enrichmentSource: DirectorDataSource;
-  skipped_reason?: string;
-  engine_version: string;
-  calculation_timestamp: string;
+	leadId: string;
+	cin: string | null;
+	enriched: boolean;
+	enrichmentStatus:
+		| "success"
+		| "partial"
+		| "no_contacts"
+		| "lookup_error"
+		| "skipped";
+	primaryContactName: string | null;
+	primaryMobile: string | null;
+	primaryEmail: string | null;
+	primaryContactDesignation: string | null;
+	primaryContactDin: string | null;
+	secondaryContactName: string | null;
+	secondaryMobile: string | null;
+	secondaryEmail: string | null;
+	secondaryContactDesignation: string | null;
+	secondaryContactDin: string | null;
+	tertiaryContactName: string | null;
+	tertiaryMobile: string | null;
+	tertiaryEmail: string | null;
+	tertiaryContactDesignation: string | null;
+	tertiaryContactDin: string | null;
+	directorsFound: number;
+	contactableDirectors: number;
+	enrichmentSource: DirectorDataSource | "mca" | "explorium";
+	emailsPopulated: boolean;
+	mobilesPopulated: boolean;
+	skipped_reason?: string;
+	engine_version: string;
+	calculation_timestamp: string;
 }
 
-// ── Main function ──────────────────────────────────────────────────────────────
+/**
+ * Purpose: Check if a stored mobile number string is usable (non-masked and >=10 digits).
+ * Inputs: raw - stored mobile string (nullable).
+ * Outputs: true if usable, false if empty, masked (+XXXX), or too short.
+ * Edge cases: Accepts +91XXXXXXXXXX or 10-digit strings.
+ */
+function hasUsableMobile(raw?: string | null): boolean {
+	if (!raw || typeof raw !== "string") return false;
+	const trimmed = raw.trim();
+	if (!trimmed || trimmed.startsWith("+XXXX") || /[xX*]{4}/.test(trimmed)) {
+		return false;
+	}
+	return trimmed.replace(/\D/g, "").length >= 10;
+}
 
 /**
- * Enriches a prospect lead with the best contactable director contacts from CredHive.
- *
- * Implements the correct algorithm:
- *   Rank ALL directors → validate mobiles → deduplicate → pick top 3 contactable.
- *
- * @param leadId  - prospect_leads.id UUID
- * @returns       ContactEnrichmentResult with tier assignments and metrics
+ * Purpose: Enrich a single prospect_lead with email ID and mobile number across MCA/Probe42/CredHive/Explorium.
+ * Inputs: leadId - prospect_leads.id UUID.
+ * Outputs: ContactEnrichmentResult with tier assignments, populated flags, engine_version, and timestamp.
+ * Edge cases: Resolves CIN from companyName when missing; never overwrites valid existing contacts; never throws.
  */
 export async function enrichProspectContacts(
-  leadId: string,
+	leadId: string,
 ): Promise<ContactEnrichmentResult> {
-  const startMs = Date.now();
-  const calculation_timestamp = new Date().toISOString();
+	const startMs = Date.now();
+	const calculation_timestamp = new Date().toISOString();
 
-  // ── 1. Load the lead ────────────────────────────────────────────────────────
-  const [lead] = await db
-    .select({
-      id: prospectLeads.id,
-      cin: prospectLeads.cin,
-      companyName: prospectLeads.companyName,
-      enrichedAt: prospectLeads.enrichedAt,
-      // Existing tier data (for idempotency guard)
-      primaryMobile: prospectLeads.primaryMobile,
-      secondaryMobile: prospectLeads.secondaryMobile,
-      tertiaryMobile: prospectLeads.tertiaryMobile,
-    })
-    .from(prospectLeads)
-    .where(eq(prospectLeads.id, leadId))
-    .limit(1);
+	const [initial] = await db
+		.select({
+			id: prospectLeads.id,
+			cin: prospectLeads.cin,
+			companyName: prospectLeads.companyName,
+			website: prospectLeads.website,
+			primaryContactName: prospectLeads.primaryContactName,
+			primaryContactDesignation: prospectLeads.primaryContactDesignation,
+			primaryContactDin: prospectLeads.primaryContactDin,
+			primaryEmail: prospectLeads.primaryEmail,
+			primaryMobile: prospectLeads.primaryMobile,
+			secondaryContactName: prospectLeads.secondaryContactName,
+			secondaryContactDesignation: prospectLeads.secondaryContactDesignation,
+			secondaryContactDin: prospectLeads.secondaryContactDin,
+			secondaryEmail: prospectLeads.secondaryEmail,
+			secondaryMobile: prospectLeads.secondaryMobile,
+			tertiaryContactName: prospectLeads.tertiaryContactName,
+			tertiaryContactDesignation: prospectLeads.tertiaryContactDesignation,
+			tertiaryContactDin: prospectLeads.tertiaryContactDin,
+			tertiaryEmail: prospectLeads.tertiaryEmail,
+			tertiaryMobile: prospectLeads.tertiaryMobile,
+			enrichmentData: prospectLeads.enrichmentData,
+			enrichmentSources: prospectLeads.enrichmentSources,
+		})
+		.from(prospectLeads)
+		.where(eq(prospectLeads.id, leadId))
+		.limit(1);
 
-  if (!lead) {
-    logger.warn("CONTACT_ENRICHMENT_LEAD_NOT_FOUND", {
-      event: "CONTACT_ENRICHMENT_LEAD_NOT_FOUND",
-      lead_id: leadId,
-      retryable: false,
-      status: "warn",
-    });
-    return _skippedResult(leadId, null, "lead_not_found", calculation_timestamp);
-  }
+	if (!initial) {
+		logger.warn("CONTACT_ENRICHMENT_LEAD_NOT_FOUND", {
+			event: "CONTACT_ENRICHMENT_LEAD_NOT_FOUND",
+			lead_id: leadId,
+			retryable: false,
+			status: "warn",
+		});
+		return _skippedResult(
+			leadId,
+			null,
+			"lead_not_found",
+			calculation_timestamp,
+		);
+	}
 
-  if (!lead.cin) {
-    logger.info("CONTACT_ENRICHMENT_SKIPPED_NO_CIN", {
-      event: "CONTACT_ENRICHMENT_SKIPPED_NO_CIN",
-      lead_id: leadId,
-      status: "skipped",
-    });
-    return _skippedResult(leadId, null, "no_cin", calculation_timestamp);
-  }
+	const hadEmailBefore = Boolean(normalizeEmailAddress(initial.primaryEmail));
+	const hadMobileBefore = hasUsableMobile(initial.primaryMobile);
+	let activeSource: DirectorDataSource | "mca" | "explorium" = "credhive";
+	let directorsFound = 0;
+	let contactableDirectors = 0;
 
-  // ── 2. Delegate to DirectorContactService ───────────────────────────────────
-  let serviceResult: DirectorContactResult;
+	// Step 1: Resolve CIN + statutory MCA/Probe42/CredHive email if CIN or email missing
+	if (!initial.cin || !hadEmailBefore) {
+		try {
+			await leadMcaEnrichmentService.enrichLead(leadId);
+			activeSource = "mca";
+		} catch (err: unknown) {
+			logger.warn("CONTACT_ENRICHMENT_MCA_STEP_WARN", {
+				event: "CONTACT_ENRICHMENT_MCA_STEP_WARN",
+				lead_id: leadId,
+				error: err instanceof Error ? err.message : String(err),
+				status: "fallback",
+			});
+		}
+	}
 
-  try {
-    serviceResult = await directorContactService.getBestDirectorContacts(
-      leadId,
-      lead.cin,
-      lead.companyName ?? undefined,
-    );
-  } catch (err: any) {
-    // Defensive catch — DirectorContactService already handles errors internally,
-    // but we guard here to ensure lead assignment is NEVER blocked.
-    logger.error("CONTACT_ENRICHMENT_SERVICE_ERROR", {
-      event: "CONTACT_ENRICHMENT_SERVICE_ERROR",
-      lead_id: leadId,
-      cin: lead.cin,
-      error: err?.message ?? String(err),
-      retryable: true,
-      latency_ms: Date.now() - startMs,
-      engine_version: ENGINE_VERSION,
-      status: "error",
-    });
-    return _skippedResult(leadId, lead.cin, "service_error", calculation_timestamp);
-  }
+	// Re-read after MCA step
+	const [afterMca] = await db
+		.select({
+			cin: prospectLeads.cin,
+			companyName: prospectLeads.companyName,
+			website: prospectLeads.website,
+			primaryContactName: prospectLeads.primaryContactName,
+			primaryContactDesignation: prospectLeads.primaryContactDesignation,
+			primaryEmail: prospectLeads.primaryEmail,
+			primaryMobile: prospectLeads.primaryMobile,
+			enrichmentData: prospectLeads.enrichmentData,
+			enrichmentSources: prospectLeads.enrichmentSources,
+		})
+		.from(prospectLeads)
+		.where(eq(prospectLeads.id, leadId))
+		.limit(1);
 
-  // ── 3. Map service result to ContactEnrichmentResult ───────────────────────
-  const [primary, secondary, tertiary] = serviceResult.contacts;
+	// Step 2: Run director contact pipeline if CIN is available
+	if (afterMca?.cin) {
+		try {
+			const serviceResult: DirectorContactResult =
+				await directorContactService.getBestDirectorContacts(
+					leadId,
+					afterMca.cin,
+					afterMca.companyName ?? undefined,
+				);
+			directorsFound = serviceResult.totalDirectors;
+			contactableDirectors = serviceResult.contactableDirectors;
+			if (serviceResult.contacts.length > 0) {
+				activeSource = serviceResult.enrichmentSource;
+			}
+		} catch (err: unknown) {
+			logger.warn("CONTACT_ENRICHMENT_DIRECTOR_STEP_WARN", {
+				event: "CONTACT_ENRICHMENT_DIRECTOR_STEP_WARN",
+				lead_id: leadId,
+				error: err instanceof Error ? err.message : String(err),
+				status: "fallback",
+			});
+		}
+	}
 
-  logger.info("CONTACT_ENRICHMENT_COMPLETE", {
-    event: "CONTACT_ENRICHMENT_COMPLETE",
-    lead_id: leadId,
-    cin: lead.cin,
-    enrichment_status: serviceResult.enrichmentStatus,
-    total_directors: serviceResult.totalDirectors,
-    contactable_directors: serviceResult.contactableDirectors,
-    tiers_assigned: serviceResult.contacts.length,
-    latency_ms: Date.now() - startMs,
-    engine_version: ENGINE_VERSION,
-    status: "success",
-  });
+	// Re-read before Explorium fallback
+	const [afterDirector] = await db
+		.select({
+			cin: prospectLeads.cin,
+			companyName: prospectLeads.companyName,
+			website: prospectLeads.website,
+			primaryContactName: prospectLeads.primaryContactName,
+			primaryContactDesignation: prospectLeads.primaryContactDesignation,
+			primaryContactDin: prospectLeads.primaryContactDin,
+			primaryEmail: prospectLeads.primaryEmail,
+			primaryMobile: prospectLeads.primaryMobile,
+			enrichmentData: prospectLeads.enrichmentData,
+			enrichmentSources: prospectLeads.enrichmentSources,
+		})
+		.from(prospectLeads)
+		.where(eq(prospectLeads.id, leadId))
+		.limit(1);
 
-  return {
-    leadId,
-    cin: lead.cin,
-    enriched: serviceResult.contacts.length > 0,
-    enrichmentStatus: serviceResult.enrichmentStatus,
-    // Primary
-    primaryContactName: primary?.name ?? null,
-    primaryMobile: primary?.mobile ?? null,
-    primaryContactDesignation: primary?.designation ?? null,
-    primaryContactDin: primary?.din ?? null,
-    // Secondary
-    secondaryContactName: secondary?.name ?? null,
-    secondaryMobile: secondary?.mobile ?? null,
-    secondaryContactDesignation: secondary?.designation ?? null,
-    secondaryContactDin: secondary?.din ?? null,
-    // Tertiary
-    tertiaryContactName: tertiary?.name ?? null,
-    tertiaryMobile: tertiary?.mobile ?? null,
-    tertiaryContactDesignation: tertiary?.designation ?? null,
-    tertiaryContactDin: tertiary?.din ?? null,
-    // Metrics
-    directorsFound: serviceResult.totalDirectors,
-    contactableDirectors: serviceResult.contactableDirectors,
-    enrichmentSource: serviceResult.enrichmentSource,
-    engine_version: ENGINE_VERSION,
-    calculation_timestamp,
-  };
+	const stillNeedsEmail = !normalizeEmailAddress(afterDirector?.primaryEmail);
+	const stillNeedsMobile = !hasUsableMobile(afterDirector?.primaryMobile);
+
+	// Step 3: Non-destructive Explorium decision-maker contact backfill
+	if (afterDirector && (stillNeedsEmail || stillNeedsMobile)) {
+		const enrichMeta =
+			afterDirector.enrichmentData &&
+			typeof afterDirector.enrichmentData === "object"
+				? (afterDirector.enrichmentData as Record<string, unknown>)
+				: {};
+		const exploriumBusinessId =
+			typeof enrichMeta.explorium_business_id === "string"
+				? enrichMeta.explorium_business_id
+				: undefined;
+
+		const contacts = await fetchBusinessDecisionMakerContacts({
+			businessId: exploriumBusinessId,
+			companyName: afterDirector.companyName,
+			domain: afterDirector.website || undefined,
+		});
+
+		if (contacts.length > 0) {
+			const bestEmail =
+				contacts
+					.map((c) => normalizeEmailAddress(c.email))
+					.find((e): e is string => Boolean(e)) ?? null;
+			const bestMobile =
+				contacts
+					.map((c) => (c.mobile ? normalizeIndianMobile(c.mobile) : null))
+					.find((m): m is string => Boolean(m)) ?? null;
+			const bestContact = contacts[0];
+
+			const patch: Partial<typeof prospectLeads.$inferInsert> = {};
+			if (stillNeedsEmail && bestEmail) patch.primaryEmail = bestEmail;
+			if (stillNeedsMobile && bestMobile) patch.primaryMobile = bestMobile;
+			if (!afterDirector.primaryContactName && bestContact?.fullName) {
+				patch.primaryContactName = bestContact.fullName;
+			}
+			if (
+				!afterDirector.primaryContactDesignation &&
+				bestContact?.jobTitle
+			) {
+				patch.primaryContactDesignation = bestContact.jobTitle;
+			}
+
+			if (Object.keys(patch).length > 0) {
+				const sources = Array.isArray(afterDirector.enrichmentSources)
+					? [...(afterDirector.enrichmentSources as string[])]
+					: [];
+				if (!sources.includes("explorium_contacts")) {
+					sources.push("explorium_contacts");
+				}
+				await db
+					.update(prospectLeads)
+					.set({
+						...patch,
+						enrichmentSources: sources,
+						enrichedAt: new Date(),
+						updatedAt: new Date(),
+					})
+					.where(eq(prospectLeads.id, leadId));
+				activeSource = "explorium";
+			}
+		}
+	}
+
+	// Final snapshot
+	const [finalLead] = await db
+		.select({
+			cin: prospectLeads.cin,
+			primaryContactName: prospectLeads.primaryContactName,
+			primaryMobile: prospectLeads.primaryMobile,
+			primaryEmail: prospectLeads.primaryEmail,
+			primaryContactDesignation: prospectLeads.primaryContactDesignation,
+			primaryContactDin: prospectLeads.primaryContactDin,
+			secondaryContactName: prospectLeads.secondaryContactName,
+			secondaryMobile: prospectLeads.secondaryMobile,
+			secondaryEmail: prospectLeads.secondaryEmail,
+			secondaryContactDesignation: prospectLeads.secondaryContactDesignation,
+			secondaryContactDin: prospectLeads.secondaryContactDin,
+			tertiaryContactName: prospectLeads.tertiaryContactName,
+			tertiaryMobile: prospectLeads.tertiaryMobile,
+			tertiaryEmail: prospectLeads.tertiaryEmail,
+			tertiaryContactDesignation: prospectLeads.tertiaryContactDesignation,
+			tertiaryContactDin: prospectLeads.tertiaryContactDin,
+		})
+		.from(prospectLeads)
+		.where(eq(prospectLeads.id, leadId))
+		.limit(1);
+
+	const hasEmailAfter = Boolean(normalizeEmailAddress(finalLead?.primaryEmail));
+	const hasMobileAfter = hasUsableMobile(finalLead?.primaryMobile);
+	const emailsPopulated = !hadEmailBefore && hasEmailAfter;
+	const mobilesPopulated = !hadMobileBefore && hasMobileAfter;
+
+	const enrichmentStatus: ContactEnrichmentResult["enrichmentStatus"] =
+		hasEmailAfter && hasMobileAfter
+			? "success"
+			: hasEmailAfter || hasMobileAfter
+				? "partial"
+				: "no_contacts";
+
+	logger.info("CONTACT_ENRICHMENT_COMPLETE", {
+		event: "CONTACT_ENRICHMENT_COMPLETE",
+		lead_id: leadId,
+		cin: finalLead?.cin ?? null,
+		enrichment_status: enrichmentStatus,
+		emails_populated: emailsPopulated,
+		mobiles_populated: mobilesPopulated,
+		source: activeSource,
+		latency_ms: Date.now() - startMs,
+		engine_version: ENGINE_VERSION,
+		status: "success",
+	});
+
+	return {
+		leadId,
+		cin: finalLead?.cin ?? null,
+		enriched: emailsPopulated || mobilesPopulated,
+		enrichmentStatus,
+		primaryContactName: finalLead?.primaryContactName ?? null,
+		primaryMobile: finalLead?.primaryMobile ?? null,
+		primaryEmail: finalLead?.primaryEmail ?? null,
+		primaryContactDesignation: finalLead?.primaryContactDesignation ?? null,
+		primaryContactDin: finalLead?.primaryContactDin ?? null,
+		secondaryContactName: finalLead?.secondaryContactName ?? null,
+		secondaryMobile: finalLead?.secondaryMobile ?? null,
+		secondaryEmail: finalLead?.secondaryEmail ?? null,
+		secondaryContactDesignation: finalLead?.secondaryContactDesignation ?? null,
+		secondaryContactDin: finalLead?.secondaryContactDin ?? null,
+		tertiaryContactName: finalLead?.tertiaryContactName ?? null,
+		tertiaryMobile: finalLead?.tertiaryMobile ?? null,
+		tertiaryEmail: finalLead?.tertiaryEmail ?? null,
+		tertiaryContactDesignation: finalLead?.tertiaryContactDesignation ?? null,
+		tertiaryContactDin: finalLead?.tertiaryContactDin ?? null,
+		directorsFound,
+		contactableDirectors,
+		enrichmentSource: activeSource,
+		emailsPopulated,
+		mobilesPopulated,
+		engine_version: ENGINE_VERSION,
+		calculation_timestamp,
+	};
 }
-
-// ── Batch enrichment ─────────────────────────────────────────────────────────
 
 /**
- * Batch-enriches all leads that have a CIN but no contact data yet.
- * Processes with 200ms delay between calls to avoid CredHive rate limiting.
+ * Purpose: Batch-enrich prospect_leads missing a valid email OR usable mobile number (CIN resolved automatically).
+ * Inputs: opts - optional { agentId?, limit? }.
+ * Outputs: Aggregate summary with counts, engine_version, and calculation_timestamp.
+ * Edge cases: Scoped to assignedTo when agentId is provided; caps limit at 500; paces calls by 200ms.
  */
-export async function batchEnrichMissingContacts(): Promise<{
-  processed: number;
-  enriched: number;
-  skipped: number;
-  failed: number;
+export async function batchEnrichMissingContacts(
+	opts: { agentId?: string; limit?: number } = {},
+): Promise<{
+	processed: number;
+	enriched: number;
+	emailsPopulated: number;
+	mobilesPopulated: number;
+	skipped: number;
+	failed: number;
+	engine_version: string;
+	calculation_timestamp: string;
 }> {
-  const { sql } = await import("drizzle-orm");
+	const limit = Math.min(500, Math.max(1, opts.limit ?? (opts.agentId ? 50 : 200)));
+	const missingContactSql = sql`(
+		${prospectLeads.primaryEmail} IS NULL OR ${prospectLeads.primaryEmail} = '' OR
+		${prospectLeads.primaryMobile} IS NULL OR ${prospectLeads.primaryMobile} = '' OR
+		${prospectLeads.primaryMobile} LIKE '+XXXX%' OR
+		LENGTH(REGEXP_REPLACE(COALESCE(${prospectLeads.primaryMobile}, ''), '[^0-9]', '', 'g')) < 10
+	)`;
 
-  const leadsNeedingEnrichment = await db
-    .select({ id: prospectLeads.id, cin: prospectLeads.cin })
-    .from(prospectLeads)
-    .where(
-      sql`cin IS NOT NULL AND (
-        primary_mobile IS NULL OR
-        enriched_at IS NULL
-      )`,
-    )
-    .limit(500);
+	const whereCond: SQL = opts.agentId
+		? and(eq(prospectLeads.assignedTo, opts.agentId), missingContactSql)!
+		: missingContactSql;
 
-  let enriched = 0;
-  let skipped = 0;
-  let failed = 0;
+	const leadsNeedingEnrichment = await db
+		.select({ id: prospectLeads.id, cin: prospectLeads.cin })
+		.from(prospectLeads)
+		.where(whereCond)
+		.limit(limit);
 
-  for (const lead of leadsNeedingEnrichment) {
-    try {
-      const result = await enrichProspectContacts(lead.id);
-      if (result.enriched) enriched++;
-      else skipped++;
-      // 200ms rate-limit delay between CredHive calls
-      await new Promise((r) => setTimeout(r, 200));
-    } catch (err) {
-      failed++;
-      logger.error("BATCH_CONTACT_ENRICHMENT_ERROR", {
-        event: "BATCH_CONTACT_ENRICHMENT_ERROR",
-        lead_id: lead.id,
-        cin: lead.cin,
-        error: err instanceof Error ? err.message : String(err),
-        retryable: true,
-        status: "error",
-      });
-    }
-  }
+	let enriched = 0;
+	let emailsPopulated = 0;
+	let mobilesPopulated = 0;
+	let skipped = 0;
+	let failed = 0;
 
-  logger.info("BATCH_CONTACT_ENRICHMENT_COMPLETE", {
-    event: "BATCH_CONTACT_ENRICHMENT_COMPLETE",
-    total: leadsNeedingEnrichment.length,
-    enriched,
-    skipped,
-    failed,
-    engine_version: ENGINE_VERSION,
-    status: "success",
-  });
+	for (const lead of leadsNeedingEnrichment) {
+		try {
+			const result = await enrichProspectContacts(lead.id);
+			if (result.emailsPopulated) emailsPopulated++;
+			if (result.mobilesPopulated) mobilesPopulated++;
+			if (result.enriched) enriched++;
+			else skipped++;
+			await new Promise((r) => setTimeout(r, 200));
+		} catch (err) {
+			failed++;
+			logger.error("BATCH_CONTACT_ENRICHMENT_ERROR", {
+				event: "BATCH_CONTACT_ENRICHMENT_ERROR",
+				lead_id: lead.id,
+				cin: lead.cin,
+				error: err instanceof Error ? err.message : String(err),
+				retryable: true,
+				status: "error",
+			});
+		}
+	}
 
-  return {
-    processed: leadsNeedingEnrichment.length,
-    enriched,
-    skipped,
-    failed,
-  };
+	const calculation_timestamp = new Date().toISOString();
+	logger.info("BATCH_CONTACT_ENRICHMENT_COMPLETE", {
+		event: "BATCH_CONTACT_ENRICHMENT_COMPLETE",
+		total: leadsNeedingEnrichment.length,
+		enriched,
+		emailsPopulated,
+		mobilesPopulated,
+		skipped,
+		failed,
+		engine_version: ENGINE_VERSION,
+		status: "success",
+	});
+
+	return {
+		processed: leadsNeedingEnrichment.length,
+		enriched,
+		emailsPopulated,
+		mobilesPopulated,
+		skipped,
+		failed,
+		engine_version: ENGINE_VERSION,
+		calculation_timestamp,
+	};
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
 function _skippedResult(
-  leadId: string,
-  cin: string | null,
-  reason: string,
-  calculation_timestamp: string,
+	leadId: string,
+	cin: string | null,
+	reason: string,
+	calculation_timestamp: string,
 ): ContactEnrichmentResult {
-  return {
-    leadId,
-    cin,
-    enriched: false,
-    enrichmentStatus: "skipped",
-    primaryContactName: null,
-    primaryMobile: null,
-    primaryContactDesignation: null,
-    primaryContactDin: null,
-    secondaryContactName: null,
-    secondaryMobile: null,
-    secondaryContactDesignation: null,
-    secondaryContactDin: null,
-    tertiaryContactName: null,
-    tertiaryMobile: null,
-    tertiaryContactDesignation: null,
-    tertiaryContactDin: null,
-    directorsFound: 0,
-    contactableDirectors: 0,
-    enrichmentSource: "credhive" as DirectorDataSource,
-    skipped_reason: reason,
-    engine_version: ENGINE_VERSION,
-    calculation_timestamp,
-  };
+	return {
+		leadId,
+		cin,
+		enriched: false,
+		enrichmentStatus: "skipped",
+		primaryContactName: null,
+		primaryMobile: null,
+		primaryEmail: null,
+		primaryContactDesignation: null,
+		primaryContactDin: null,
+		secondaryContactName: null,
+		secondaryMobile: null,
+		secondaryEmail: null,
+		secondaryContactDesignation: null,
+		secondaryContactDin: null,
+		tertiaryContactName: null,
+		tertiaryMobile: null,
+		tertiaryEmail: null,
+		tertiaryContactDesignation: null,
+		tertiaryContactDin: null,
+		directorsFound: 0,
+		contactableDirectors: 0,
+		enrichmentSource: "credhive",
+		emailsPopulated: false,
+		mobilesPopulated: false,
+		skipped_reason: reason,
+		engine_version: ENGINE_VERSION,
+		calculation_timestamp,
+	};
 }

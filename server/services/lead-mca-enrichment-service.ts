@@ -25,6 +25,10 @@ import { credhiveService } from "./credhive-service";
 import { probe42Service } from "./probe42-service";
 import { mcaService } from "./mca-service";
 import { xbrlParserService } from "./xbrl-parser-service";
+import {
+	normalizeEmailAddress,
+	normalizeIndianMobile,
+} from "./director-contact-logic";
 import { logger } from "../logger";
 
 export interface McaFilingIngestionResult {
@@ -272,6 +276,38 @@ class LeadMcaEnrichmentService {
 		let activeCompliance: string | null = lead.activeCompliance;
 		let directors: unknown = lead.directors;
 		let financialsFound = false;
+		let discoveredCompanyEmail: string | null = null;
+		let discoveredCompanyPhone: string | null = null;
+		let discoveredDirectorEmail: string | null = null;
+		let discoveredDirectorPhone: string | null = null;
+		let discoveredDirectorName: string | null = null;
+		let discoveredDirectorDesignation: string | null = null;
+		let discoveredDirectorDin: string | null = null;
+
+		const captureDirectorContacts = (dirList: unknown) => {
+			if (!Array.isArray(dirList)) return;
+			for (const raw of dirList) {
+				if (!raw || typeof raw !== "object") continue;
+				const d = raw as Record<string, unknown>;
+				const name = typeof d.name === "string" ? d.name.trim() : "";
+				const designation =
+					typeof d.designation === "string" ? d.designation.trim() : "";
+				const din = typeof d.din === "string" ? d.din.trim() : "";
+				const em = normalizeEmailAddress(
+					typeof d.email === "string" ? d.email : null,
+				);
+				const phRaw = d.mobile || d.phone || d.contact_number;
+				const ph =
+					typeof phRaw === "string" ? normalizeIndianMobile(phRaw) : null;
+				if (!discoveredDirectorName && name) {
+					discoveredDirectorName = name;
+					discoveredDirectorDesignation = designation || null;
+					discoveredDirectorDin = din || null;
+				}
+				if (!discoveredDirectorEmail && em) discoveredDirectorEmail = em;
+				if (!discoveredDirectorPhone && ph) discoveredDirectorPhone = ph;
+			}
+		};
 
 		if (resolvedCin) {
 			// 2a. Fetch from CredHive if available
@@ -285,6 +321,17 @@ class LeadMcaEnrichmentService {
 						authorizedCapital = base.authorizedCapital ? String(base.authorizedCapital) : authorizedCapital;
 						companyStatus = base.status || companyStatus;
 						companyType = base.companyType || companyType;
+						if (!discoveredCompanyEmail) {
+							discoveredCompanyEmail = normalizeEmailAddress(
+								(base as { email?: string | null }).email,
+							);
+						}
+						if (!discoveredCompanyPhone) {
+							const rawPhone = (base as { phone?: string | null }).phone;
+							discoveredCompanyPhone = rawPhone
+								? normalizeIndianMobile(rawPhone)
+								: null;
+						}
 
 						if (enrichment.financials && enrichment.financials.length > 0) {
 							financialsFound = true;
@@ -299,6 +346,7 @@ class LeadMcaEnrichmentService {
 
 						if (enrichment.directors && enrichment.directors.length > 0) {
 							directors = enrichment.directors;
+							captureDirectorContacts(enrichment.directors);
 						}
 
 						const structured = credhiveService.extractEnrichmentData(enrichment);
@@ -316,8 +364,11 @@ class LeadMcaEnrichmentService {
 				}
 			}
 
-			// 2b. Fallback to Probe42 if financials or directors missing
-			if ((!financialsFound || !directors) && probe42Service.isAvailable()) {
+			// 2b. Fallback to Probe42 if financials, directors, or contact email missing
+			if (
+				(!financialsFound || !directors || !discoveredCompanyEmail) &&
+				probe42Service.isAvailable()
+			) {
 				try {
 					const [profileRes, financialsRes, directorsRes] = await Promise.all([
 						probe42Service.getCompanyProfile(resolvedCin),
@@ -332,6 +383,18 @@ class LeadMcaEnrichmentService {
 						authorizedCapital = p.authorized_capital ? String(p.authorized_capital) : authorizedCapital;
 						companyStatus = p.status || companyStatus;
 						companyType = p.company_type || companyType;
+						if (!discoveredCompanyEmail) {
+							discoveredCompanyEmail = normalizeEmailAddress(p.email);
+						}
+						if (!discoveredCompanyPhone) {
+							const rawPhone =
+								(p as unknown as { phone?: string; contact_number?: string })
+									.phone ??
+								(p as unknown as { contact_number?: string }).contact_number;
+							discoveredCompanyPhone = rawPhone
+								? normalizeIndianMobile(rawPhone)
+								: null;
+						}
 					}
 
 					if (financialsRes.success && financialsRes.data && financialsRes.data.length > 0) {
@@ -347,6 +410,7 @@ class LeadMcaEnrichmentService {
 					if (directorsRes.success && directorsRes.data && directorsRes.data.length > 0) {
 						sourcesUsed.push("probe42_directors");
 						directors = directorsRes.data;
+						captureDirectorContacts(directorsRes.data);
 					}
 				} catch (err: unknown) {
 					logger.warn(
@@ -355,8 +419,12 @@ class LeadMcaEnrichmentService {
 				}
 			}
 
-			// 2c. Fallback to Sandbox MCA Master Data (Paid-up capital, status, directors, charges)
-			if (resolvedCin && mcaService.isConfigured() && (!paidUpCapital || !directors)) {
+			// 2c. Fallback to Sandbox MCA Master Data (statutory emailId, paid-up capital, directors, charges)
+			if (
+				resolvedCin &&
+				mcaService.isConfigured() &&
+				(!paidUpCapital || !directors || !discoveredCompanyEmail)
+			) {
 				try {
 					const mcaData = await mcaService.getCompanyByCIN(resolvedCin);
 					if (mcaData) {
@@ -367,9 +435,15 @@ class LeadMcaEnrichmentService {
 						companyType = mcaData.classOfCompany || companyType;
 						listingStatus = mcaData.whetherListedOrNot || listingStatus;
 						activeCompliance = mcaData.activeCompliance || activeCompliance;
+						if (!discoveredCompanyEmail) {
+							discoveredCompanyEmail = normalizeEmailAddress(mcaData.emailId);
+						}
 
 						if (!directors && mcaData.directors && mcaData.directors.length > 0) {
 							directors = mcaData.directors;
+						}
+						if (mcaData.directors && mcaData.directors.length > 0) {
+							captureDirectorContacts(mcaData.directors);
 						}
 
 						if (mcaData.charges && mcaData.charges.length > 0) {
@@ -415,13 +489,42 @@ class LeadMcaEnrichmentService {
 			}
 		}
 
-		// Step 3: Compute realistic, un-spoofed quality and lead scores
+		// Step 3: Preserve existing valid contacts and backfill missing email/mobile/director fields
+		const existingValidEmail = normalizeEmailAddress(lead.primaryEmail);
+		const existingValidMobile =
+			lead.primaryMobile && !lead.primaryMobile.trim().startsWith("+XXXX")
+				? normalizeIndianMobile(lead.primaryMobile) ??
+					(lead.primaryMobile.replace(/\D/g, "").length >= 10
+						? lead.primaryMobile.trim()
+						: null)
+				: null;
+
+		const finalPrimaryEmail =
+			existingValidEmail ||
+			discoveredDirectorEmail ||
+			discoveredCompanyEmail ||
+			null;
+		const finalPrimaryMobile =
+			existingValidMobile ||
+			discoveredDirectorPhone ||
+			discoveredCompanyPhone ||
+			null;
+		const finalContactName =
+			lead.primaryContactName?.trim() || discoveredDirectorName || null;
+		const finalContactDesignation =
+			lead.primaryContactDesignation?.trim() ||
+			discoveredDirectorDesignation ||
+			null;
+		const finalContactDin =
+			lead.primaryContactDin?.trim() || discoveredDirectorDin || null;
+
+		// Compute realistic, un-spoofed quality and lead scores
 		const dynamicEnrichmentScore = calculateDynamicDataQuality({
 			companyName: lead.companyName,
 			cin: resolvedCin,
-			primaryContactName: lead.primaryContactName,
-			primaryEmail: lead.primaryEmail,
-			primaryMobile: lead.primaryMobile,
+			primaryContactName: finalContactName,
+			primaryEmail: finalPrimaryEmail,
+			primaryMobile: finalPrimaryMobile,
 			annualRevenue,
 			paidUpCapital,
 			netProfit,
@@ -432,8 +535,8 @@ class LeadMcaEnrichmentService {
 
 		// Dynamic Lead Scoring based on wealth / corporate size signals
 		let computedLeadScore = 25;
-		if (lead.primaryEmail) computedLeadScore += 15;
-		if (lead.primaryMobile) computedLeadScore += 10;
+		if (finalPrimaryEmail) computedLeadScore += 15;
+		if (finalPrimaryMobile) computedLeadScore += 10;
 		if (resolvedCin) computedLeadScore += 15;
 
 		const revNum = annualRevenue ? Number.parseFloat(annualRevenue) : 0;
@@ -486,6 +589,11 @@ class LeadMcaEnrichmentService {
 			.set({
 				cin: resolvedCin || lead.cin,
 				registrationNumber: resolvedCin || lead.registrationNumber,
+				primaryEmail: finalPrimaryEmail,
+				primaryMobile: finalPrimaryMobile,
+				primaryContactName: finalContactName,
+				primaryContactDesignation: finalContactDesignation,
+				primaryContactDin: finalContactDin,
 				annualRevenue,
 				paidUpCapital,
 				authorizedCapital,

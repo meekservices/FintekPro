@@ -20,6 +20,10 @@ import {
 import { agentAppointments, prospectClients, portfolios } from "@shared/schema";
 import { logger } from "../logger";
 import { LeadDeduplicationService } from "../services/lead-deduplication-service";
+import {
+	ProspectServiceError,
+	unifiedProspectEditService,
+} from "../services/unified-prospect-edit-service";
 
 export function registerAgentCapitalGainPart1Part2Routes(app: Express): void {
 	app.post(["/api/agent/leads", "/api/partner/leads"], requireAgent, async (req, res) => {
@@ -341,163 +345,59 @@ export function registerAgentCapitalGainPart1Part2Routes(app: Express): void {
 		}
 	});
 
-	// PATCH update lead stage
+	// PATCH update lead stage (works across agent_leads, prospect_clients, and prospect_leads)
 	app.patch(["/api/agent/leads/:id/stage", "/api/partner/leads/:id/stage"], requireAgent, async (req, res) => {
 		try {
 			const { id } = req.params;
 			const { stage } = req.body;
+			const userId = String(req.user?.id || "");
+			const userRoles: string[] =
+				(req.user as { roles?: string[]; role?: string })?.roles || [
+					(req.user as { role?: string })?.role || "user",
+				];
+			const isAdmin = userRoles.some((r: string) =>
+				["admin", "superadmin", "master_agent"].includes(r),
+			);
 
-			const validStages = [
-				"new",
-				"contacted",
-				"proposal_sent",
-				"negotiating",
-				"converted",
-				"lost",
-			];
-			if (!validStages.includes(stage)) {
-				return res.status(400).json({ error: "Invalid stage" });
+			const updated = await unifiedProspectEditService.updateProspectStage(
+				userId,
+				isAdmin,
+				id,
+				String(stage || ""),
+			);
+
+			res.json({ success: true, lead: updated, data: updated });
+		} catch (error: unknown) {
+			if (error instanceof ProspectServiceError) {
+				return res.status(error.statusCode).json({
+					success: false,
+					error_code: error.error_code,
+					error: error.message,
+					message: error.message,
+					retryable: false,
+				});
 			}
-
-			const [updated] = await db
-				.update(schema.agentLeads)
-				.set({
-					stage,
-					updatedAt: new Date(),
-					lastContactAt: new Date(),
-				})
-				.where(
-					and(
-						eq(schema.agentLeads.id, id),
-						eq(schema.agentLeads.agentId, (req.user as any)!.id),
-					),
-				)
-				.returning();
-
-			if (!updated) {
-				return res.status(404).json({ error: "Lead not found" });
-			}
-
-			res.json({ success: true, lead: updated });
-		} catch (error) {
 			console.error("Error updating lead stage:", error);
 			res.status(500).json({ error: "Failed to update lead stage" });
 		}
 	});
 
-	// PUT / PATCH update full lead details
+	// PUT / PATCH update full lead/prospect details across all 3 CRM tables
 	const handleUpdateLead = async (req: any, res: any) => {
 		try {
 			const { id } = req.params;
-			const {
-				name,
-				email,
-				phone,
-				stage,
-				source,
-				potentialValue,
-				score,
-				notes,
-				tags,
-				nextFollowUpAt,
-				lastContactAt,
-			} = req.body;
-
-			const userId = req.user?.id;
+			const userId = String(req.user?.id || "");
 			const userRoles: string[] = req.user?.roles || [req.user?.role || "user"];
 			const isAdmin = userRoles.some((r: string) =>
 				["admin", "superadmin", "master_agent"].includes(r),
 			);
 
-			// Check existing lead
-			const [existingLead] = await db
-				.select()
-				.from(schema.agentLeads)
-				.where(eq(schema.agentLeads.id, id))
-				.limit(1);
-
-			if (!existingLead) {
-				return res.status(404).json({ error: "Lead not found" });
-			}
-
-			if (!isAdmin && existingLead.agentId !== userId) {
-				return res
-					.status(403)
-					.json({ error: "You do not have permission to edit this lead" });
-			}
-
-			const validStages = [
-				"new",
-				"contacted",
-				"proposal_sent",
-				"negotiating",
-				"converted",
-				"lost",
-			];
-
-			const updateData: Record<string, any> = {
-				updatedAt: new Date(),
-			};
-
-			if (name !== undefined) {
-				if (!name || String(name).trim().length === 0) {
-					return res.status(400).json({ error: "Lead name cannot be empty" });
-				}
-				updateData.name = String(name).trim();
-			}
-			if (email !== undefined) updateData.email = email ? String(email).trim() : null;
-			if (phone !== undefined) updateData.phone = phone ? String(phone).trim() : null;
-			if (stage !== undefined) {
-				if (!validStages.includes(stage)) {
-					return res
-						.status(400)
-						.json({ error: `Invalid stage. Must be one of: ${validStages.join(", ")}` });
-				}
-				updateData.stage = stage;
-			}
-			if (source !== undefined) updateData.source = source ? String(source).trim() : "manual";
-			if (potentialValue !== undefined)
-				updateData.potentialValue = String(potentialValue).replace(/[^\d.]/g, "") || "0";
-			if (score !== undefined) updateData.score = Number(score) || 50;
-			if (notes !== undefined) updateData.notes = notes ? String(notes).trim() : null;
-			if (tags !== undefined) {
-				updateData.tags = Array.isArray(tags)
-					? tags
-					: typeof tags === "string" && tags.trim().length > 0
-						? tags.split(",").map((t: string) => t.trim())
-						: [];
-			}
-			if (nextFollowUpAt !== undefined) {
-				updateData.nextFollowUpAt = nextFollowUpAt ? new Date(nextFollowUpAt) : null;
-			}
-			if (lastContactAt !== undefined) {
-				updateData.lastContactAt = lastContactAt ? new Date(lastContactAt) : null;
-			}
-
-			const [updated] = await db
-				.update(schema.agentLeads)
-				.set(updateData)
-				.where(eq(schema.agentLeads.id, id))
-				.returning();
-
-			const transformedLead = {
-				id: updated.id,
-				name: updated.name,
-				email: updated.email || "",
-				phone: updated.phone || "",
-				mobile: updated.phone || "",
-				stage: updated.stage,
-				status: updated.stage,
-				source: updated.source || "manual",
-				potentialValue: Number(updated.potentialValue) || 0,
-				score: updated.score || 50,
-				notes: updated.notes || "",
-				interest: updated.notes || "",
-				lastContact: updated.lastContactAt?.toISOString(),
-				nextFollowUp: updated.nextFollowUpAt?.toISOString(),
-				createdAt: updated.createdAt?.toISOString(),
-				tags: updated.tags || [],
-			};
+			const transformedLead = await unifiedProspectEditService.updateProspect({
+				userId,
+				isAdmin,
+				id,
+				patch: req.body ?? {},
+			});
 
 			res.json({
 				success: true,
@@ -506,51 +406,66 @@ export function registerAgentCapitalGainPart1Part2Routes(app: Express): void {
 				message: "Lead updated successfully",
 				meta: { timestamp: new Date().toISOString(), version: "1.0" },
 			});
-		} catch (error: any) {
-			logger.error("Error updating lead details", { error: error.message });
-			res.status(500).json({ error: error.message || "Failed to update lead" });
+		} catch (error: unknown) {
+			if (error instanceof ProspectServiceError) {
+				return res.status(error.statusCode).json({
+					success: false,
+					error_code: error.error_code,
+					error: error.message,
+					message: error.message,
+					retryable: false,
+				});
+			}
+			const msg = error instanceof Error ? error.message : "Failed to update lead";
+			logger.error("Error updating lead details", { error: msg });
+			res.status(500).json({ error: msg });
 		}
 	};
 
 	app.put(["/api/agent/leads/:id", "/api/partner/leads/:id"], requireAgent, handleUpdateLead);
 	app.patch(["/api/agent/leads/:id", "/api/partner/leads/:id"], requireAgent, handleUpdateLead);
 
-	// DELETE lead
+	// DELETE lead (deletes agent_leads; safely soft-archives prospect_clients / prospect_leads)
 	app.delete(["/api/agent/leads/:id", "/api/partner/leads/:id"], requireAgent, async (req, res) => {
 		try {
 			const { id } = req.params;
-			const userId = (req.user as any)?.id;
-			const userRoles: string[] = (req.user as any)?.roles || [(req.user as any)?.role || "user"];
+			const userId = String((req.user as { id?: string })?.id || "");
+			const userRoles: string[] =
+				(req.user as { roles?: string[]; role?: string })?.roles || [
+					(req.user as { role?: string })?.role || "user",
+				];
 			const isAdmin = userRoles.some((r: string) =>
 				["admin", "superadmin", "master_agent"].includes(r),
 			);
 
-			const [existingLead] = await db
-				.select()
-				.from(schema.agentLeads)
-				.where(eq(schema.agentLeads.id, id))
-				.limit(1);
-
-			if (!existingLead) {
-				return res.status(404).json({ error: "Lead not found" });
-			}
-
-			if (!isAdmin && existingLead.agentId !== userId) {
-				return res
-					.status(403)
-					.json({ error: "You do not have permission to delete this lead" });
-			}
-
-			await db.delete(schema.agentLeads).where(eq(schema.agentLeads.id, id));
+			const result = await unifiedProspectEditService.deleteOrArchiveProspect(
+				userId,
+				isAdmin,
+				id,
+			);
 
 			res.json({
 				success: true,
-				message: "Lead deleted successfully",
+				data: result,
+				message:
+					result.action === "deleted"
+						? "Lead deleted successfully"
+						: "Prospect archived successfully",
 				meta: { timestamp: new Date().toISOString(), version: "1.0" },
 			});
-		} catch (error: any) {
-			logger.error("Error deleting lead", { error: error.message });
-			res.status(500).json({ error: error.message || "Failed to delete lead" });
+		} catch (error: unknown) {
+			if (error instanceof ProspectServiceError) {
+				return res.status(error.statusCode).json({
+					success: false,
+					error_code: error.error_code,
+					error: error.message,
+					message: error.message,
+					retryable: false,
+				});
+			}
+			const msg = error instanceof Error ? error.message : "Failed to delete lead";
+			logger.error("Error deleting lead", { error: msg });
+			res.status(500).json({ error: msg });
 		}
 	});
 

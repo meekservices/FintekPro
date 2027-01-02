@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { useLocation } from "wouter";
 import {
 	Card,
 	CardContent,
@@ -77,6 +78,8 @@ import {
 	Link2,
 	Building2,
 	User,
+	Pencil,
+	Loader2,
 } from "lucide-react";
 
 interface Client {
@@ -192,9 +195,67 @@ const WORKFLOW_STATE_LABELS: Record<string, string> = {
 
 export default function AgentClientsPage() {
 	const { toast } = useToast();
+	const [, setLocation] = useLocation();
 	const [searchQuery, setSearchQuery] = useState("");
 	const [activeTab, setActiveTab] = useState("all");
 	const [selectedClient, setSelectedClient] = useState<Client | null>(null);
+	const [showEditProspectDialog, setShowEditProspectDialog] = useState(false);
+	const [editProspectForm, setEditProspectForm] = useState({
+		id: "",
+		name: "",
+		email: "",
+		mobile: "",
+		pan: "",
+	});
+
+	const updateProspectDetailsMutation = useMutation({
+		mutationFn: async () => {
+			return apiRequest(`/api/agent-wizard/prospects/${editProspectForm.id}`, {
+				method: "PATCH",
+				body: JSON.stringify({
+					name: editProspectForm.name,
+					email: editProspectForm.email,
+					mobile: editProspectForm.mobile,
+					pan: editProspectForm.pan,
+				}),
+			});
+		},
+		onSuccess: (res: { data?: { name?: string; email?: string; mobile?: string; pan?: string } }) => {
+			queryClient.invalidateQueries({ queryKey: ["/api/agent/clients"] });
+			queryClient.invalidateQueries({ queryKey: ["/api/agent/leads"] });
+			queryClient.invalidateQueries({
+				queryKey: ["/api/agent/marketing/clients"],
+			});
+			queryClient.invalidateQueries({
+				queryKey: ["/api/agent-wizard/prospects/top-ranked"],
+			});
+			if (selectedClient) {
+				const fullName = (res?.data?.name || editProspectForm.name).trim();
+				const parts = fullName.split(" ");
+				setSelectedClient({
+					...selectedClient,
+					firstName: parts[0] || fullName,
+					lastName: parts.slice(1).join(" "),
+					email: res?.data?.email ?? editProspectForm.email,
+					mobile: res?.data?.mobile ?? editProspectForm.mobile,
+					panNumber: res?.data?.pan ?? editProspectForm.pan,
+				});
+			}
+			setShowEditProspectDialog(false);
+			toast({
+				title: "Prospect Updated",
+				description: "Contact email, mobile, and prospect details saved.",
+			});
+		},
+		onError: (err: unknown) => {
+			toast({
+				title: "Update Failed",
+				description:
+					err instanceof Error ? err.message : "Could not save prospect",
+				variant: "destructive",
+			});
+		},
+	});
 	const [showPortfolioUploadDialog, setShowPortfolioUploadDialog] =
 		useState(false);
 	const [showStartSessionDialog, setShowStartSessionDialog] = useState(false);
@@ -741,8 +802,37 @@ export default function AgentClientsPage() {
 												variant="ghost"
 												size="sm"
 												data-testid="button-edit-client"
+												title={
+													selectedClient.isProspect
+														? "Edit prospect details"
+														: "Open client profile"
+												}
+												onClick={() => {
+													if (selectedClient.isProspect) {
+														const fullName =
+															`${selectedClient.firstName || ""} ${selectedClient.lastName || ""}`.trim();
+														setEditProspectForm({
+															id: selectedClient.id,
+															name: fullName,
+															email: selectedClient.email || "",
+															mobile:
+																selectedClient.mobile &&
+																!selectedClient.mobile.startsWith("+XXXX")
+																	? selectedClient.mobile
+																	: "",
+															pan: selectedClient.panNumber || "",
+														});
+														setShowEditProspectDialog(true);
+													} else {
+														setLocation(`/agent/clients/${selectedClient.id}`);
+													}
+												}}
 											>
-												<ExternalLink className="h-4 w-4" />
+												{selectedClient.isProspect ? (
+													<Pencil className="h-4 w-4" />
+												) : (
+													<ExternalLink className="h-4 w-4" />
+												)}
 											</Button>
 										</CardTitle>
 									</CardHeader>
@@ -1521,6 +1611,98 @@ export default function AgentClientsPage() {
 							</TableBody>
 						</Table>
 					)}
+				</DialogContent>
+			</Dialog>
+
+			<Dialog
+				open={showEditProspectDialog}
+				onOpenChange={setShowEditProspectDialog}
+			>
+				<DialogContent className="max-w-md">
+					<DialogHeader>
+						<DialogTitle>Edit Prospect</DialogTitle>
+						<DialogDescription>
+							Update email ID, mobile number, and prospect details
+						</DialogDescription>
+					</DialogHeader>
+					<div className="space-y-3 py-2">
+						<div className="space-y-1">
+							<Label htmlFor="client-prospect-name">Name *</Label>
+							<Input
+								id="client-prospect-name"
+								value={editProspectForm.name}
+								onChange={(e) =>
+									setEditProspectForm({
+										...editProspectForm,
+										name: e.target.value,
+									})
+								}
+							/>
+						</div>
+						<div className="space-y-1">
+							<Label htmlFor="client-prospect-email">Email ID</Label>
+							<Input
+								id="client-prospect-email"
+								type="email"
+								value={editProspectForm.email}
+								onChange={(e) =>
+									setEditProspectForm({
+										...editProspectForm,
+										email: e.target.value,
+									})
+								}
+								placeholder="name@company.com"
+							/>
+						</div>
+						<div className="space-y-1">
+							<Label htmlFor="client-prospect-mobile">Mobile Number</Label>
+							<Input
+								id="client-prospect-mobile"
+								value={editProspectForm.mobile}
+								onChange={(e) =>
+									setEditProspectForm({
+										...editProspectForm,
+										mobile: e.target.value,
+									})
+								}
+								placeholder="+919876543210"
+							/>
+						</div>
+						<div className="space-y-1">
+							<Label htmlFor="client-prospect-pan">PAN (optional)</Label>
+							<Input
+								id="client-prospect-pan"
+								value={editProspectForm.pan}
+								onChange={(e) =>
+									setEditProspectForm({
+										...editProspectForm,
+										pan: e.target.value.toUpperCase(),
+									})
+								}
+								placeholder="ABCDE1234F"
+							/>
+						</div>
+					</div>
+					<DialogFooter>
+						<Button
+							variant="outline"
+							onClick={() => setShowEditProspectDialog(false)}
+						>
+							Cancel
+						</Button>
+						<Button
+							onClick={() => updateProspectDetailsMutation.mutate()}
+							disabled={
+								!editProspectForm.name.trim() ||
+								updateProspectDetailsMutation.isPending
+							}
+						>
+							{updateProspectDetailsMutation.isPending && (
+								<Loader2 className="h-4 w-4 mr-2 animate-spin" />
+							)}
+							Save Changes
+						</Button>
+					</DialogFooter>
 				</DialogContent>
 			</Dialog>
 		</div>

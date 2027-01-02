@@ -43,6 +43,7 @@ import { probe42Service } from "./probe42-service";
 import {
   runDirectorContactPipeline,
   normalizeIndianMobile,
+  normalizeEmailAddress,
   scoreDirector,
   DECISION_MAKER_SCORE_RULES,
   type DirectorInput,
@@ -50,6 +51,7 @@ import {
   type ContactTier,
   type DirectorContactTier,
   type MobileStatus,
+  type EmailStatus,
   type PipelineResult,
   type DirectorDataSource,
 } from "./director-contact-logic";
@@ -57,6 +59,7 @@ import {
 // Re-export pure types/functions for consumers
 export {
   normalizeIndianMobile,
+  normalizeEmailAddress,
   scoreDirector,
   DECISION_MAKER_SCORE_RULES,
 };
@@ -65,6 +68,7 @@ export type {
   ContactTier,
   DirectorContactTier,
   MobileStatus,
+  EmailStatus,
   DirectorDataSource,
 };
 
@@ -185,6 +189,13 @@ export class DirectorContactService {
 
   // ── Persistence ─────────────────────────────────────────────────────────────
 
+  /**
+   * Purpose: Persist discovered director contacts non-destructively to prospect_leads.
+   * Inputs: leadId - prospect_leads.id; result - DirectorContactResult.
+   * Outputs: Promise<void>.
+   * Edge cases: Never overwrites existing valid (non-masked) phone/email/name with null when
+   *             an enrichment run returns partial or empty results; replaces masked +XXXX phones.
+   */
   private async _persistResult(
     leadId: string,
     result: DirectorContactResult,
@@ -192,44 +203,112 @@ export class DirectorContactService {
     const [primary, secondary, tertiary] = result.contacts;
     const lookupAt = new Date(result.lookupAt);
 
-    // Build enrichment source list (append without duplication)
     const [existing] = await db
-      .select({ enrichmentSources: prospectLeads.enrichmentSources })
+      .select({
+        enrichmentSources: prospectLeads.enrichmentSources,
+        primaryMobile: prospectLeads.primaryMobile,
+        primaryEmail: prospectLeads.primaryEmail,
+        primaryContactName: prospectLeads.primaryContactName,
+        primaryContactDesignation: prospectLeads.primaryContactDesignation,
+        primaryContactDin: prospectLeads.primaryContactDin,
+        secondaryMobile: prospectLeads.secondaryMobile,
+        secondaryEmail: prospectLeads.secondaryEmail,
+        secondaryContactName: prospectLeads.secondaryContactName,
+        secondaryContactDesignation: prospectLeads.secondaryContactDesignation,
+        secondaryContactDin: prospectLeads.secondaryContactDin,
+        tertiaryMobile: prospectLeads.tertiaryMobile,
+        tertiaryEmail: prospectLeads.tertiaryEmail,
+        tertiaryContactName: prospectLeads.tertiaryContactName,
+        tertiaryContactDesignation: prospectLeads.tertiaryContactDesignation,
+        tertiaryContactDin: prospectLeads.tertiaryContactDin,
+      })
       .from(prospectLeads)
       .where(eq(prospectLeads.id, leadId))
       .limit(1);
+
+    const keepValidMobile = (
+      incoming?: string | null,
+      current?: string | null,
+    ): string | null => {
+      const normalizedIncoming = incoming ? normalizeIndianMobile(incoming) : null;
+      if (normalizedIncoming) return normalizedIncoming;
+      if (current && !current.trim().startsWith("+XXXX")) {
+        const digits = current.replace(/\D/g, "");
+        if (digits.length >= 10) return current.trim();
+      }
+      return null;
+    };
+
+    const keepValidEmail = (
+      incoming?: string | null,
+      current?: string | null,
+    ): string | null => {
+      const normalizedIncoming = normalizeEmailAddress(incoming);
+      if (normalizedIncoming) return normalizedIncoming;
+      const normalizedCurrent = normalizeEmailAddress(current);
+      if (normalizedCurrent) return normalizedCurrent;
+      return null;
+    };
 
     const sources: string[] = (existing?.enrichmentSources as string[]) ?? [];
     const sourceLabel = result.enrichmentSource; // "credhive" | "probe42"
     if (!sources.includes(sourceLabel)) sources.push(sourceLabel);
 
+    const updatePayload: Partial<typeof prospectLeads.$inferInsert> = {
+      // Primary contact tier (non-destructive backfill)
+      primaryMobile: keepValidMobile(primary?.mobile, existing?.primaryMobile),
+      primaryContactName:
+        primary?.name?.trim() || existing?.primaryContactName || null,
+      primaryContactDesignation:
+        primary?.designation?.trim() ||
+        existing?.primaryContactDesignation ||
+        null,
+      primaryContactDin:
+        primary?.din?.trim() || existing?.primaryContactDin || null,
+      primaryEmail: keepValidEmail(primary?.email, existing?.primaryEmail),
+      // Secondary contact tier
+      secondaryMobile: keepValidMobile(
+        secondary?.mobile,
+        existing?.secondaryMobile,
+      ),
+      secondaryContactName:
+        secondary?.name?.trim() || existing?.secondaryContactName || null,
+      secondaryContactDesignation:
+        secondary?.designation?.trim() ||
+        existing?.secondaryContactDesignation ||
+        null,
+      secondaryContactDin:
+        secondary?.din?.trim() || existing?.secondaryContactDin || null,
+      secondaryEmail: keepValidEmail(
+        secondary?.email,
+        existing?.secondaryEmail,
+      ),
+      // Tertiary contact tier
+      tertiaryMobile: keepValidMobile(
+        tertiary?.mobile,
+        existing?.tertiaryMobile,
+      ),
+      tertiaryContactName:
+        tertiary?.name?.trim() || existing?.tertiaryContactName || null,
+      tertiaryContactDesignation:
+        tertiary?.designation?.trim() ||
+        existing?.tertiaryContactDesignation ||
+        null,
+      tertiaryContactDin:
+        tertiary?.din?.trim() || existing?.tertiaryContactDin || null,
+      tertiaryEmail: keepValidEmail(tertiary?.email, existing?.tertiaryEmail),
+      // Enrichment metadata
+      enrichmentSources: sources,
+      enrichedAt: lookupAt,
+    };
+
+    if (result.allDirectors.length > 0) {
+      updatePayload.directors = result.allDirectors;
+    }
+
     await db
       .update(prospectLeads)
-      .set({
-        // Primary contact tier
-        primaryMobile: primary?.mobile ?? null,
-        primaryContactName: primary?.name ?? null,
-        primaryContactDesignation: primary?.designation ?? null,
-        primaryContactDin: primary?.din ?? null,
-        primaryEmail: primary?.email ?? null,
-        // Secondary contact tier
-        secondaryMobile: secondary?.mobile ?? null,
-        secondaryContactName: secondary?.name ?? null,
-        secondaryContactDesignation: secondary?.designation ?? null,
-        secondaryContactDin: secondary?.din ?? null,
-        secondaryEmail: secondary?.email ?? null,
-        // Tertiary contact tier
-        tertiaryMobile: tertiary?.mobile ?? null,
-        tertiaryContactName: tertiary?.name ?? null,
-        tertiaryContactDesignation: tertiary?.designation ?? null,
-        tertiaryContactDin: tertiary?.din ?? null,
-        tertiaryEmail: tertiary?.email ?? null,
-        // Full director universe (includes mobileStatus for "Other Directors" display)
-        directors: result.allDirectors,
-        // Enrichment metadata
-        enrichmentSources: sources,
-        enrichedAt: lookupAt,
-      })
+      .set(updatePayload)
       .where(eq(prospectLeads.id, leadId));
 
     logger.info("DIRECTOR_CONTACT_PERSISTED", {

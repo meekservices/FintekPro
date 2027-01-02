@@ -328,6 +328,136 @@ export function verifyWebhookSignature(payload: string, signature: string): bool
   return signature === `sha256=${expected}`;
 }
 
+export interface ExploriumProspectContact {
+  fullName: string;
+  jobTitle?: string;
+  email?: string | null;
+  mobile?: string | null;
+  linkedinUrl?: string | null;
+}
+
+/**
+ * Purpose: Report whether Explorium API credentials are present in runtime env.
+ * Inputs: None.
+ * Outputs: true when both EXPLORIUM_API_KEY and EXPLORIUM_PARTNER_ID are configured.
+ * Edge cases: Never logs or leaks secret values.
+ */
+export function isExploriumConfigured(): boolean {
+  return Boolean(API_KEY && PARTNER_ID);
+}
+
+/**
+ * Purpose: Fetch decision-maker contacts (name, title, email, mobile) for a company via Explorium.
+ * Inputs: params - { businessId?, companyName?, domain? }.
+ * Outputs: Array of normalized ExploriumProspectContact (empty array on missing config or non-fatal failure).
+ * Edge cases: Gracefully matches businessId by name/domain if absent; attempts contact reveal if IDs are returned without direct email/phone; never throws.
+ */
+export async function fetchBusinessDecisionMakerContacts(params: {
+  businessId?: string;
+  companyName?: string;
+  domain?: string;
+}): Promise<ExploriumProspectContact[]> {
+  if (!isExploriumConfigured()) return [];
+
+  try {
+    let businessId = params.businessId;
+    if (!businessId && params.companyName) {
+      const matched = await matchBusiness(params.companyName, params.domain);
+      businessId = matched?.business_id;
+    }
+    if (!businessId && !params.companyName) return [];
+
+    const filters: Record<string, unknown> = {
+      job_level: ["cxo", "owner", "partner", "vp", "director"],
+    };
+    if (businessId) {
+      filters.business_id = { values: [businessId] };
+    } else if (params.companyName) {
+      filters.company_name = { values: [params.companyName] };
+    }
+
+    const rawResponse = await callExplorium<{
+      data?: Array<Record<string, unknown>>;
+      prospects?: Array<Record<string, unknown>>;
+      results?: Array<Record<string, unknown>>;
+    }>("POST", "/prospects/fetch", {
+      filters,
+      page: 1,
+      page_size: 5,
+    });
+
+    const rows =
+      rawResponse?.data ?? rawResponse?.prospects ?? rawResponse?.results ?? [];
+    if (!Array.isArray(rows) || rows.length === 0) return [];
+
+    const extractContacts = (
+      items: Array<Record<string, unknown>>,
+    ): ExploriumProspectContact[] =>
+      items
+        .map((p) => {
+          const fullName = String(
+            p.full_name ||
+              p.name ||
+              [p.first_name, p.last_name].filter(Boolean).join(" ") ||
+              "",
+          ).trim();
+          const email =
+            (p.work_email || p.email || p.professional_email || null) as
+              | string
+              | null;
+          const mobile =
+            (p.mobile_phone || p.phone || p.direct_phone || null) as
+              | string
+              | null;
+          const jobTitle = String(p.job_title || p.title || "").trim() || undefined;
+          const linkedinUrl =
+            String(p.linkedin_url || p.linkedin || "").trim() || null;
+          return {
+            fullName,
+            jobTitle,
+            email: typeof email === "string" ? email.trim() : null,
+            mobile: typeof mobile === "string" ? mobile.trim() : null,
+            linkedinUrl,
+          };
+        })
+        .filter((c) => c.fullName && (c.email || c.mobile));
+
+    let contacts = extractContacts(rows);
+    if (contacts.length === 0) {
+      const prospectIds = rows
+        .map((r) => r.prospect_id || r.id)
+        .filter((id): id is string => typeof id === "string" && id.length > 0)
+        .slice(0, 5);
+      if (prospectIds.length > 0) {
+        try {
+          const revealRes = await callExplorium<{
+            data?: Array<Record<string, unknown>>;
+            contacts?: Array<Record<string, unknown>>;
+            enrichments?: Array<Record<string, unknown>>;
+          }>("POST", "/prospects/contacts", { prospect_ids: prospectIds });
+          const revealRows =
+            revealRes?.data ?? revealRes?.contacts ?? revealRes?.enrichments ?? [];
+          if (Array.isArray(revealRows)) {
+            contacts = extractContacts(revealRows);
+          }
+        } catch {
+          // Non-fatal: contact reveal may require additional plan credits
+        }
+      }
+    }
+
+    return contacts;
+  } catch (err: unknown) {
+    logger.warn("[Explorium] Decision-maker contact lookup skipped", {
+      event: "EXPLORIUM_PROSPECT_CONTACT_WARN",
+      company: params.companyName,
+      error: err instanceof Error ? err.message : String(err),
+      status: "fallback",
+    });
+    return [];
+  }
+}
+
 /**
  * FintekPro ICP (Ideal Customer Profile) for Indian B2B lead discovery.
  * Targets SMEs and growth-stage companies likely to need wealth advisory.

@@ -9,7 +9,7 @@ import {
 	agentLeads,
 	prospectClients,
 } from "@shared/schema";
-import { eq, inArray, or, desc as descOrd } from "drizzle-orm";
+import { and, eq, inArray, ne, or, desc as descOrd } from "drizzle-orm";
 import {
 	agentProspectWizardService,
 	ProspectPortfolioHolding,
@@ -40,6 +40,11 @@ import {
 	bustBenchmarkCache,
 } from "../services/prospect-scoring-engine";
 import { prospectScoreHistory } from "@shared/schema";
+import { batchEnrichMissingContacts } from "../services/prospect-contact-enricher";
+import {
+	ProspectServiceError,
+	unifiedProspectEditService,
+} from "../services/unified-prospect-edit-service";
 
 // Multer setup for CAS file upload
 const upload = multer({
@@ -527,6 +532,8 @@ router.get(
 						id: prospectLeads.id,
 						cin: prospectLeads.cin,
 						companyName: prospectLeads.companyName,
+						primaryContactName: prospectLeads.primaryContactName,
+						primaryContactDesignation: prospectLeads.primaryContactDesignation,
 						primaryEmail: prospectLeads.primaryEmail,
 						primaryMobile: prospectLeads.primaryMobile,
 						city: prospectLeads.city,
@@ -541,11 +548,22 @@ router.get(
 						leadQuality: prospectLeads.leadQuality,
 						leadScore: prospectLeads.leadScore,
 						status: prospectLeads.status,
+						notes: prospectLeads.notes,
 						assignedTo: prospectLeads.assignedTo,
 						scoredAt: prospectLeads.scoredAt,
 					})
 					.from(prospectLeads)
-					.where(isNotNullStatic(prospectLeads.compositeScore))
+					.where(
+						and(
+							ne(prospectLeads.status, "rejected"),
+							userId
+								? or(
+										isNotNullStatic(prospectLeads.compositeScore),
+										eq(prospectLeads.assignedTo, userId),
+									)
+								: isNotNullStatic(prospectLeads.compositeScore),
+						),
+					)
 					.orderBy(descOrd(prospectLeads.compositeScore))
 					.limit(limit),
 				userId
@@ -559,6 +577,7 @@ router.get(
 								source: agentLeads.source,
 								potentialValue: agentLeads.potentialValue,
 								score: agentLeads.score,
+								notes: agentLeads.notes,
 								agentId: agentLeads.agentId,
 								createdAt: agentLeads.createdAt,
 							})
@@ -573,13 +592,20 @@ router.get(
 								name: prospectClients.name,
 								email: prospectClients.email,
 								mobile: prospectClients.mobile,
+								pan: prospectClients.pan,
 								state: prospectClients.state,
 								clientType: prospectClients.clientType,
+								investmentGoals: prospectClients.investmentGoals,
 								agentId: prospectClients.agentId,
 								createdAt: prospectClients.createdAt,
 							})
 							.from(prospectClients)
-							.where(eq(prospectClients.agentId, userId))
+							.where(
+								and(
+									eq(prospectClients.agentId, userId),
+									ne(prospectClients.state, "inactive"),
+								),
+							)
 							.limit(500)
 					: Promise.resolve([]),
 			]);
@@ -641,6 +667,12 @@ router.get(
 				const cs = Number.parseFloat(String(r.compositeScore || "0"));
 				unified.push({
 					...r,
+					origin: "prospect_lead",
+					primaryContactName: r.primaryContactName ?? null,
+					primaryContactDesignation: r.primaryContactDesignation ?? null,
+					primaryEmail: r.primaryEmail ?? null,
+					primaryMobile: r.primaryMobile ?? null,
+					notes: r.notes ?? null,
 					compositeScore: cs,
 					wealthScore: Number.parseFloat(String(r.wealthScore || "0")),
 					activityScore: Number.parseFloat(String(r.activityScore || "0")),
@@ -665,8 +697,15 @@ router.get(
 				const potVal = Number(l.potentialValue) || 0;
 				unified.push({
 					id: l.id,
+					origin: "agent_lead",
 					cin: null,
 					companyName: l.name,
+					primaryContactName: l.name,
+					primaryContactDesignation: null,
+					primaryEmail: l.email ?? null,
+					primaryMobile: l.phone ?? null,
+					pan: null,
+					notes: l.notes ?? null,
 					city: null,
 					state: null,
 					industrySegment: `Direct Lead (${l.source || "manual"})`,
@@ -691,8 +730,15 @@ router.get(
 				const cs = 55;
 				unified.push({
 					id: p.id,
+					origin: "prospect_client",
 					cin: null,
 					companyName: p.name,
+					primaryContactName: p.name,
+					primaryContactDesignation: null,
+					primaryEmail: p.email ?? null,
+					primaryMobile: p.mobile ?? null,
+					pan: p.pan ?? null,
+					notes: p.investmentGoals ?? null,
 					city: null,
 					state: null,
 					industrySegment: `Prospect (${p.clientType || "individual"})`,
@@ -745,7 +791,167 @@ router.get(
 	},
 );
 
+/**
+ * POST /api/agent-wizard/prospects/enrich-contacts
+ * Partner-triggered batch enrichment of missing emails and mobile numbers (non-destructive).
+ * Placed BEFORE /:id wildcard.
+ */
+router.post(
+	"/prospects/enrich-contacts",
+	requireAuth,
+	async (req: Request, res: Response) => {
+		try {
+			const user = (req as { user?: { id?: string; roles?: string[]; role?: string } }).user;
+			if (!user?.id) {
+				return res
+					.status(401)
+					.json({ success: false, message: "Authentication required" });
+			}
+			const roles = user.roles || [user.role || "user"];
+			const isAdmin = roles.some((r) =>
+				["admin", "superadmin", "master_agent"].includes(r),
+			);
+			const requestedLimit = Number(req.body?.limit) || 25;
+			const summary = await batchEnrichMissingContacts({
+				agentId: isAdmin ? undefined : user.id,
+				limit: Math.min(100, Math.max(1, requestedLimit)),
+			});
+			res.json({
+				success: true,
+				data: summary,
+				meta: {
+					timestamp: summary.calculation_timestamp,
+					version: summary.engine_version,
+				},
+			});
+		} catch (error: unknown) {
+			const msg =
+				error instanceof Error
+					? error.message
+					: "Failed to enrich prospect contacts";
+			res.status(500).json({
+				success: false,
+				error_code: "BATCH_ENRICH_FAILED",
+				message: msg,
+				retryable: true,
+			});
+		}
+	},
+);
+
 // ── Per-prospect routes (/prospects/:id and sub-paths) ────────────────────────
+
+/**
+ * PATCH / PUT /api/agent-wizard/prospects/:id
+ * Unified partner edit endpoint covering prospect_clients, prospect_leads, and agent_leads.
+ */
+const handleProspectUpdate = async (req: Request, res: Response) => {
+	try {
+		const user = (req as { user?: { id?: string; roles?: string[]; role?: string } }).user;
+		if (!user?.id) {
+			return res
+				.status(401)
+				.json({ success: false, message: "Authentication required" });
+		}
+		const roles = user.roles || [user.role || "user"];
+		const isAdmin = roles.some((r) =>
+			["admin", "superadmin", "master_agent"].includes(r),
+		);
+
+		const updated = await unifiedProspectEditService.updateProspect({
+			userId: user.id,
+			isAdmin,
+			id: req.params.id,
+			patch: req.body ?? {},
+		});
+
+		res.json({
+			success: true,
+			prospect: updated,
+			data: updated,
+			meta: {
+				timestamp: new Date().toISOString(),
+				version: "1.0",
+			},
+		});
+	} catch (error: unknown) {
+		if (error instanceof ProspectServiceError) {
+			return res.status(error.statusCode).json({
+				success: false,
+				error_code: error.error_code,
+				message: error.message,
+				retryable: false,
+			});
+		}
+		const msg =
+			error instanceof Error ? error.message : "Failed to update prospect";
+		res.status(500).json({
+			success: false,
+			error_code: "PROSPECT_UPDATE_FAILED",
+			message: msg,
+			retryable: false,
+		});
+	}
+};
+
+router.patch("/prospects/:id", requireAuth, handleProspectUpdate);
+router.put("/prospects/:id", requireAuth, handleProspectUpdate);
+
+/**
+ * POST /api/agent-wizard/prospects/:id/enrich-contact
+ * Runs single-record non-destructive email & mobile enrichment for any prospect/lead.
+ */
+router.post(
+	"/prospects/:id/enrich-contact",
+	requireAuth,
+	async (req: Request, res: Response) => {
+		try {
+			const user = (req as { user?: { id?: string; roles?: string[]; role?: string } }).user;
+			if (!user?.id) {
+				return res
+					.status(401)
+					.json({ success: false, message: "Authentication required" });
+			}
+			const roles = user.roles || [user.role || "user"];
+			const isAdmin = roles.some((r) =>
+				["admin", "superadmin", "master_agent"].includes(r),
+			);
+
+			const result = await unifiedProspectEditService.enrichSingleProspect(
+				user.id,
+				isAdmin,
+				req.params.id,
+			);
+			res.json({
+				success: true,
+				data: result,
+				meta: {
+					timestamp: result.calculation_timestamp,
+					version: result.engine_version,
+				},
+			});
+		} catch (error: unknown) {
+			if (error instanceof ProspectServiceError) {
+				return res.status(error.statusCode).json({
+					success: false,
+					error_code: error.error_code,
+					message: error.message,
+					retryable: false,
+				});
+			}
+			const msg =
+				error instanceof Error
+					? error.message
+					: "Failed to enrich prospect contact";
+			res.status(500).json({
+				success: false,
+				error_code: "PROSPECT_ENRICH_FAILED",
+				message: msg,
+				retryable: true,
+			});
+		}
+	},
+);
 
 router.get("/prospects/:id", async (req: Request, res: Response) => {
 	try {

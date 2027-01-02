@@ -940,6 +940,55 @@ export default function AgentProspectWizard() {
 		effectiveProspectId ? "existing" : "new",
 	);
 	const [prospectSearch, setProspectSearch] = useState("");
+	const [isEditingExistingProspect, setIsEditingExistingProspect] =
+		useState(false);
+	const [savingExistingProspect, setSavingExistingProspect] = useState(false);
+
+	const handleSaveExistingProspect = async () => {
+		if (!prospectId || !prospectData.name.trim()) return;
+		setSavingExistingProspect(true);
+		try {
+			const res = await apiRequest(`/api/agent-wizard/prospects/${prospectId}`, {
+				method: "PATCH",
+				body: JSON.stringify({
+					name: prospectData.name,
+					email: prospectData.email,
+					mobile: prospectData.mobile,
+					pan: prospectData.pan,
+				}),
+			});
+			const updated = res?.prospect || res?.data;
+			if (updated) {
+				setProspectData((prev) => ({
+					...prev,
+					name: updated.name || prev.name,
+					email: updated.email ?? prev.email,
+					mobile: updated.mobile ?? prev.mobile,
+					pan: updated.pan ?? prev.pan,
+				}));
+			}
+			queryClient.invalidateQueries({ queryKey: ["/api/agent-wizard/prospects"] });
+			queryClient.invalidateQueries({ queryKey: ["/api/agent/leads"] });
+			queryClient.invalidateQueries({ queryKey: ["/api/agent/clients"] });
+			queryClient.invalidateQueries({
+				queryKey: ["/api/agent-wizard/prospects/top-ranked"],
+			});
+			setIsEditingExistingProspect(false);
+			toast({
+				title: "Prospect Updated",
+				description: "Contact email, mobile, and prospect details saved.",
+			});
+		} catch (err: unknown) {
+			toast({
+				title: "Update Failed",
+				description:
+					err instanceof Error ? err.message : "Could not save prospect",
+				variant: "destructive",
+			});
+		} finally {
+			setSavingExistingProspect(false);
+		}
+	};
 
 	const [prospectData, setProspectData] = useState({
 		name: urlParams.get("name") || "",
@@ -4014,13 +4063,106 @@ export default function AgentProspectWizard() {
 								)}
 
 								{prospectId && prospectMode === "existing" && (
-									<div className="p-3 bg-primary/5 rounded-lg border border-primary/20">
-										<p className="text-sm font-medium text-primary">
-											Selected: {prospectData.name}
-										</p>
-										<p className="text-xs text-muted-foreground">
-											{prospectData.email || prospectData.mobile}
-										</p>
+									<div className="p-3 bg-primary/5 rounded-lg border border-primary/20 space-y-3">
+										<div className="flex items-start justify-between gap-2">
+											<div>
+												<p className="text-sm font-medium text-primary">
+													Selected: {prospectData.name}
+												</p>
+												<p className="text-xs text-muted-foreground">
+													{prospectData.email || "No email"} •{" "}
+													{prospectData.mobile || "No mobile"}
+													{prospectData.pan ? ` • PAN: ${prospectData.pan}` : ""}
+												</p>
+											</div>
+											<Button
+												type="button"
+												variant="outline"
+												size="sm"
+												onClick={() =>
+													setIsEditingExistingProspect((v) => !v)
+												}
+												data-testid="button-toggle-edit-selected-prospect"
+											>
+												<Pencil className="h-3.5 w-3.5 mr-1" />
+												{isEditingExistingProspect ? "Cancel" : "Edit Details"}
+											</Button>
+										</div>
+										{isEditingExistingProspect && (
+											<div className="grid md:grid-cols-2 gap-3 pt-2 border-t border-primary/20">
+												<div className="space-y-1">
+													<Label className="text-xs">Full / Company Name</Label>
+													<Input
+														value={prospectData.name}
+														onChange={(e) =>
+															setProspectData({
+																...prospectData,
+																name: e.target.value,
+															})
+														}
+													/>
+												</div>
+												<div className="space-y-1">
+													<Label className="text-xs">Email ID</Label>
+													<Input
+														type="email"
+														value={prospectData.email}
+														onChange={(e) =>
+															setProspectData({
+																...prospectData,
+																email: e.target.value,
+															})
+														}
+														placeholder="name@company.com"
+													/>
+												</div>
+												<div className="space-y-1">
+													<Label className="text-xs">Mobile Number</Label>
+													<Input
+														value={prospectData.mobile}
+														onChange={(e) =>
+															setProspectData({
+																...prospectData,
+																mobile: e.target.value,
+															})
+														}
+														placeholder="+919876543210"
+													/>
+												</div>
+												<div className="space-y-1">
+													<Label className="text-xs">PAN</Label>
+													<Input
+														value={prospectData.pan}
+														onChange={(e) =>
+															setProspectData({
+																...prospectData,
+																pan: e.target.value.toUpperCase(),
+															})
+														}
+														placeholder="ABCDE1234F"
+													/>
+												</div>
+												<div className="md:col-span-2 flex justify-end">
+													<Button
+														type="button"
+														size="sm"
+														disabled={
+															!prospectData.name.trim() ||
+															savingExistingProspect
+														}
+														onClick={handleSaveExistingProspect}
+														data-testid="button-save-selected-prospect"
+													>
+														{savingExistingProspect ? (
+															<Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+														) : (
+															<Save className="h-3.5 w-3.5 mr-1" />
+														)}
+														Save Changes
+													</Button>
+												</div>
+											</div>
+										)}
 									</div>
 								)}
 							</TabsContent>
