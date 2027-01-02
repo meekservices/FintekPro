@@ -1454,89 +1454,69 @@ router.delete("/appointments/:id", requireAuth, async (req, res) => {
 	}
 });
 
-// Get clients for appointment selector
+// Get unified clients, hand-picked leads, and active prospects for partner portal & appointment selector
 router.get("/clients", requireAuth, async (req, res) => {
 	try {
-		const { users, prospectClients } = await import("@shared/schema");
-		const { db } = await import("./db");
-		const { sql, eq, and } = await import("drizzle-orm");
-
 		const agentUser = await storage.getUser((req as any).user?.id);
 		if (!agentUser) {
 			return res.status(401).json({ error: "Unauthorized" });
 		}
 
-		// Fetch real clients assigned to this agent from users table
-		const clientsData = await db
-			.select({
-				id: users.id,
-				firstName: users.firstName,
-				lastName: users.lastName,
-				email: users.email,
-				mobile: users.mobile,
-				panNumber: users.panNumber,
-				isActive: users.isActive,
-			})
-			.from(users)
-			.where(
-				and(
-					eq(users.agentId, agentUser.id),
-					sql`'client' = ANY(${users.roles})`,
-				),
-			)
-			.limit(100);
+		const { unifiedAudienceService } = await import(
+			"./services/unified-audience-service"
+		);
+		const includeProspects = req.query.includeProspects !== "false";
+		const unified = await unifiedAudienceService.getAgentAudience(
+			agentUser.id,
+			{
+				includeProspects,
+				includeProposals: false,
+				enrichPortfolioAndKyc: true,
+			},
+		);
 
-		// Also fetch prospects from prospect_clients table
-		const prospectsData = await db
-			.select({
-				id: prospectClients.id,
-				name: prospectClients.name,
-				email: prospectClients.email,
-				mobile: prospectClients.mobile,
-				pan: prospectClients.pan,
-				state: prospectClients.state,
-			})
-			.from(prospectClients)
-			.where(eq(prospectClients.agentId, agentUser.id))
-			.limit(100);
-
-		// Map clients to expected format
-		const clients = clientsData.map((client) => ({
-			id: client.id,
-			firstName: client.firstName || "",
-			lastName: client.lastName || "",
-			email: client.email || "",
-			mobile: client.mobile || "",
-			panNumber: client.panNumber || "",
-			kycStatus: "verified",
-			isActive: client.isActive ?? true,
-			clientCategory: "retail",
-			type: "client" as const,
+		const mapped = unified.map((m) => ({
+			id: m.id,
+			uuid: m.id,
+			firstName: m.firstName,
+			lastName: m.lastName,
+			name: m.name,
+			email: m.email,
+			mobile: m.phone,
+			phone: m.phone,
+			panNumber: m.pan,
+			kycStatus: m.kycStatus,
+			riskProfile: m.riskProfile,
+			clientCategory: m.clientCategory,
+			totalPortfolioValue: m.totalPortfolioValue,
+			createdAt: m.createdAt
+				? m.createdAt.toISOString()
+				: new Date().toISOString(),
+			isActive: m.isActive,
+			isProspect: m.isProspect,
+			type: m.isProspect ? ("prospect" as const) : ("client" as const),
+			origin: m.origin,
+			relationshipType:
+				m.origin === "client"
+					? "primary"
+					: m.origin === "prospect_client"
+						? "prospect"
+						: "lead",
+			relationshipStatus: m.status,
+			prospectState:
+				m.origin === "client"
+					? "client"
+					: m.origin === "prospect_lead"
+						? "lead"
+						: m.status,
+			clientType: m.clientType,
+			companyName: m.companyName,
+			leadQuality: m.leadQuality,
+			source: m.source,
+			score: m.score,
 		}));
 
-		// Map prospects to expected format - split name into first/last
-		const prospects = prospectsData.map((prospect) => {
-			const nameParts = (prospect.name || "").split(" ");
-			const firstName = nameParts[0] || "";
-			const lastName = nameParts.slice(1).join(" ") || "";
-			return {
-				id: prospect.id,
-				firstName,
-				lastName,
-				email: prospect.email || "",
-				mobile: prospect.mobile || "",
-				panNumber: prospect.pan || "",
-				kycStatus: prospect.state === "active_client" ? "verified" : "pending",
-				isActive: prospect.state !== "inactive",
-				clientCategory: "prospect",
-				type: "prospect" as const,
-			};
-		});
-
-		// Combine clients and prospects
-		const allClientsAndProspects = [...clients, ...prospects];
-
-		res.json(allClientsAndProspects);
+		res.json(mapped);
 	} catch (error) {
 		logger.error("Get clients error:", { error: error instanceof Error ? error.message : String(error) });
 		res.status(500).json({ error: "Failed to fetch clients" });

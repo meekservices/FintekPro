@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
 	Card,
@@ -145,6 +145,8 @@ export default function AgentHniLeaderboard() {
 	>("compositeScore");
 	const [limit, setLimit] = useState(200);
 	const [enrichingId, setEnrichingId] = useState<string | null>(null);
+	const [enrichJobRunning, setEnrichJobRunning] = useState(false);
+	const lastNotifiedJobRef = useRef<string>("");
 	const [editDialogOpen, setEditDialogOpen] = useState(false);
 	const [editForm, setEditForm] = useState({
 		id: "",
@@ -191,31 +193,80 @@ export default function AgentHniLeaderboard() {
 		qc.invalidateQueries({ queryKey: ["/api/agent/marketing/clients"] });
 	};
 
+	const { data: enrichStatusRes } = useQuery<{
+		success: boolean;
+		data?: {
+			jobId: string;
+			status: "idle" | "running" | "completed";
+			total: number;
+			processed: number;
+			enriched: number;
+			emailsPopulated: number;
+			mobilesPopulated: number;
+			skipped: number;
+			failed: number;
+		};
+	}>({
+		queryKey: ["/api/agent-wizard/prospects/enrich-contacts/status"],
+		queryFn: () =>
+			apiRequest("/api/agent-wizard/prospects/enrich-contacts/status"),
+		refetchInterval: enrichJobRunning ? 2000 : false,
+	});
+
+	useEffect(() => {
+		const job = enrichStatusRes?.data;
+		if (!job) return;
+		if (job.status === "running") {
+			setEnrichJobRunning(true);
+		} else if (job.status === "completed") {
+			const hadRunning = enrichJobRunning;
+			setEnrichJobRunning(false);
+			if (
+				hadRunning &&
+				job.jobId &&
+				lastNotifiedJobRef.current !== job.jobId
+			) {
+				lastNotifiedJobRef.current = job.jobId;
+				invalidateProspectCaches();
+				toast({
+					title: "Contact enrichment complete",
+					description: `Checked ${job.processed} lead(s): populated ${job.emailsPopulated} email(s) and ${job.mobilesPopulated} mobile number(s).`,
+				});
+			}
+		}
+	}, [enrichStatusRes, enrichJobRunning]);
+
 	const batchEnrichMutation = useMutation({
 		mutationFn: async () => {
-			const res = await apiRequest("/api/agent-wizard/prospects/enrich-contacts", {
+			return apiRequest("/api/agent-wizard/prospects/enrich-contacts", {
 				method: "POST",
 				body: JSON.stringify({ limit: 50 }),
 			});
-			return res;
 		},
 		onSuccess: (res: {
 			data?: {
+				jobId?: string;
+				status?: string;
+				total?: number;
 				processed?: number;
 				emailsPopulated?: number;
 				mobilesPopulated?: number;
 			};
 		}) => {
-			invalidateProspectCaches();
+			setEnrichJobRunning(true);
+			qc.invalidateQueries({
+				queryKey: ["/api/agent-wizard/prospects/enrich-contacts/status"],
+			});
 			toast({
-				title: "Contact enrichment complete",
-				description: `Checked ${res?.data?.processed ?? 0} lead(s): populated ${res?.data?.emailsPopulated ?? 0} email(s) and ${res?.data?.mobilesPopulated ?? 0} mobile number(s).`,
+				title: "Contact enrichment started",
+				description:
+					"Scanning Sandbox MCA, Probe42, and Explorium in the background — live progress updates automatically.",
 			});
 		},
 		onError: (err: unknown) =>
 			toast({
 				title: "Enrichment failed",
-				description: err instanceof Error ? err.message : "Could not enrich contacts",
+				description: err instanceof Error ? err.message : "Could not start contact enrichment",
 				variant: "destructive",
 			}),
 	});
@@ -385,15 +436,17 @@ export default function AgentHniLeaderboard() {
 						variant="outline"
 						size="sm"
 						onClick={() => batchEnrichMutation.mutate()}
-						disabled={batchEnrichMutation.isPending}
+						disabled={batchEnrichMutation.isPending || enrichJobRunning}
 						data-testid="button-populate-contacts"
 					>
-						{batchEnrichMutation.isPending ? (
+						{batchEnrichMutation.isPending || enrichJobRunning ? (
 							<Loader2 className="h-4 w-4 mr-1 animate-spin" />
 						) : (
 							<Sparkles className="h-4 w-4 mr-1 text-emerald-500" />
 						)}
-						Populate Emails &amp; Mobiles
+						{enrichJobRunning && enrichStatusRes?.data
+							? `Populating (${enrichStatusRes.data.processed}/${enrichStatusRes.data.total || "…"} • ${enrichStatusRes.data.emailsPopulated} email, ${enrichStatusRes.data.mobilesPopulated} mobile)`
+							: "Populate Emails & Mobiles"}
 					</Button>
 					<Button
 						size="sm"

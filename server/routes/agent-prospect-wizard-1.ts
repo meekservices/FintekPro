@@ -40,7 +40,10 @@ import {
 	bustBenchmarkCache,
 } from "../services/prospect-scoring-engine";
 import { prospectScoreHistory } from "@shared/schema";
-import { batchEnrichMissingContacts } from "../services/prospect-contact-enricher";
+import {
+	getBatchEnrichContactsStatus,
+	startAsyncBatchEnrichContacts,
+} from "../services/prospect-contact-enricher";
 import {
 	ProspectServiceError,
 	unifiedProspectEditService,
@@ -792,8 +795,39 @@ router.get(
 );
 
 /**
+ * GET /api/agent-wizard/prospects/enrich-contacts/status
+ * Poll live progress of the partner's async contact-enrichment job.
+ * Placed BEFORE /:id wildcard.
+ */
+router.get(
+	"/prospects/enrich-contacts/status",
+	requireAuth,
+	async (req: Request, res: Response) => {
+		const user = (req as { user?: { id?: string; roles?: string[]; role?: string } }).user;
+		if (!user?.id) {
+			return res
+				.status(401)
+				.json({ success: false, message: "Authentication required" });
+		}
+		const roles = user.roles || [user.role || "user"];
+		const isAdmin = roles.some((r) =>
+			["admin", "superadmin", "master_agent"].includes(r),
+		);
+		const status = getBatchEnrichContactsStatus(isAdmin ? undefined : user.id);
+		res.json({
+			success: true,
+			data: status,
+			meta: {
+				timestamp: status.calculation_timestamp,
+				version: status.engine_version,
+			},
+		});
+	},
+);
+
+/**
  * POST /api/agent-wizard/prospects/enrich-contacts
- * Partner-triggered batch enrichment of missing emails and mobile numbers (non-destructive).
+ * Starts async batch enrichment of missing emails and mobile numbers (202 Accepted immediately).
  * Placed BEFORE /:id wildcard.
  */
 router.post(
@@ -811,24 +845,24 @@ router.post(
 			const isAdmin = roles.some((r) =>
 				["admin", "superadmin", "master_agent"].includes(r),
 			);
-			const requestedLimit = Number(req.body?.limit) || 25;
-			const summary = await batchEnrichMissingContacts({
+			const requestedLimit = Number(req.body?.limit) || 50;
+			const job = startAsyncBatchEnrichContacts({
 				agentId: isAdmin ? undefined : user.id,
 				limit: Math.min(100, Math.max(1, requestedLimit)),
 			});
-			res.json({
+			res.status(202).json({
 				success: true,
-				data: summary,
+				data: job,
 				meta: {
-					timestamp: summary.calculation_timestamp,
-					version: summary.engine_version,
+					timestamp: job.calculation_timestamp,
+					version: job.engine_version,
 				},
 			});
 		} catch (error: unknown) {
 			const msg =
 				error instanceof Error
 					? error.message
-					: "Failed to enrich prospect contacts";
+					: "Failed to start contact enrichment";
 			res.status(500).json({
 				success: false,
 				error_code: "BATCH_ENRICH_FAILED",

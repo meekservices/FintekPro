@@ -504,6 +504,13 @@ class UnifiedProspectEditService {
 				status: updated.state,
 				source: "prospect_wizard",
 				notes: updated.investmentGoals || "",
+				tags: Array.isArray(patch.tags)
+					? patch.tags
+					: [
+							"HNI Prospect",
+							updated.indicativeRiskProfile || "Moderate",
+							"Wizard",
+						],
 				createdAt: updated.createdAt?.toISOString(),
 			};
 		} else {
@@ -645,6 +652,13 @@ class UnifiedProspectEditService {
 				score: updated.leadScore || 70,
 				leadQuality: updated.leadQuality,
 				notes: updated.notes || "",
+				tags: Array.isArray(patch.tags)
+					? patch.tags
+					: [
+							"Corporate Director",
+							updated.companyName,
+							updated.leadQuality || "warm",
+						].filter((t): t is string => Boolean(t)),
 				createdAt: updated.createdAt?.toISOString(),
 			};
 		}

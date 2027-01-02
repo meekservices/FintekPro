@@ -429,11 +429,25 @@ export default function AgentLeadPipeline() {
 			});
 			setShowEditLead(false);
 			if (data?.data) {
-				setSelectedLead(data.data);
+				setSelectedLead((prev) =>
+					prev
+						? {
+								...prev,
+								...data.data,
+								tags: Array.isArray(data.data?.tags)
+									? data.data.tags
+									: prev.tags || [],
+							}
+						: {
+								...data.data,
+								tags: Array.isArray(data.data?.tags) ? data.data.tags : [],
+							},
+				);
 			} else if (selectedLead) {
 				setSelectedLead({
 					...selectedLead,
 					...editLead,
+					tags: selectedLead.tags || [],
 					potentialValue: Number(editLead.potentialValue) || 0,
 				});
 			}
@@ -1422,9 +1436,9 @@ export default function AgentLeadPipeline() {
 																	</Badge>
 																</div>
 															)}
-															{lead.tags.length > 0 && (
+															{(lead.tags?.length ?? 0) > 0 && (
 																<div className="flex flex-wrap gap-1 mb-2">
-																	{lead.tags.slice(0, 2).map((tag, i) => (
+																	{(lead.tags || []).slice(0, 2).map((tag, i) => (
 																		<Badge
 																			key={i}
 																			variant="outline"
@@ -1433,13 +1447,13 @@ export default function AgentLeadPipeline() {
 																			{tag}
 																		</Badge>
 																	))}
-																	{lead.tags.length > 2 && (
+																	{(lead.tags?.length ?? 0) > 2 && (
 																		<Badge
 																			key="extra-tags"
 																			variant="outline"
 																			className="text-xs border-border text-muted-foreground py-0"
 																		>
-																			+{lead.tags.length - 2}
+																			+{(lead.tags?.length ?? 0) - 2}
 																		</Badge>
 																	)}
 																</div>
@@ -1756,9 +1770,9 @@ export default function AgentLeadPipeline() {
 											</p>
 										</div>
 									)}
-									{selectedLead.tags.length > 0 && (
+									{(selectedLead.tags?.length ?? 0) > 0 && (
 										<div className="flex flex-wrap gap-2">
-											{selectedLead.tags.map((tag, i) => (
+											{(selectedLead.tags || []).map((tag, i) => (
 												<Badge
 													key={i}
 													variant="outline"

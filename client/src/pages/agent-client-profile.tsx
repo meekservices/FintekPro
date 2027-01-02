@@ -300,7 +300,7 @@ export default function AgentClientProfile() {
 				<p className="text-muted-foreground">
 					The client profile you're looking for doesn't exist.
 				</p>
-				<Link href="/clients">
+				<Link href="/agent/clients">
 					<Button className="mt-4" variant="outline">
 						<ArrowLeft className="h-4 w-4 mr-2" />
 						Back to Clients
@@ -406,7 +406,7 @@ export default function AgentClientProfile() {
 			<div className="max-w-7xl mx-auto space-y-6">
 				{/* Header */}
 				<div className="flex items-center gap-4 mb-6">
-					<Link href="/clients">
+					<Link href="/agent/clients">
 						<Button
 							variant="ghost"
 							size="sm"

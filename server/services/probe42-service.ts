@@ -31,9 +31,10 @@ import type { CredhiveDirector, CredhiveFinancialStatement } from "./credhive-se
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
-const PROBE42_API_KEY = process.env.PROBE42_API_KEY ?? "";
-const PROBE42_BASE_URL =
-  process.env.PROBE42_BASE_URL ?? "https://apiportal.probe42.in/v2";
+const PROBE42_API_KEY = (process.env.PROBE42_API_KEY ?? "").trim();
+const PROBE42_BASE_URL = (
+  process.env.PROBE42_BASE_URL ?? "https://apiportal.probe42.in/v2"
+).trim();
 
 const RETRY_DELAYS_MS = [400, 800, 1600];
 const CACHE_TTL_S = 86_400; // 24 hours

@@ -3,15 +3,15 @@
 import axios from "axios";
 import type { AxiosResponse } from "axios";
 
-const SANDBOX_API_KEY = process.env.SANDBOX_API_KEY || "";
-const SANDBOX_API_SECRET = process.env.SANDBOX_API_SECRET || "";
+const SANDBOX_API_KEY = (process.env.SANDBOX_API_KEY || "").trim();
+const SANDBOX_API_SECRET = (process.env.SANDBOX_API_SECRET || "").trim();
 
 let cachedToken: string | null = null;
 let tokenExpiry: number = 0;
 let baseUrlWarned = false;
 
 export function getSandboxBaseUrl(): string {
-	const explicit = process.env.SANDBOX_BASE_URL;
+	const explicit = process.env.SANDBOX_BASE_URL?.trim();
 	if (explicit) return explicit.replace(/\/$/, "");
 	// Only warn when credentials are configured, and only once per process boot
 	if (SANDBOX_API_KEY && SANDBOX_API_SECRET && !baseUrlWarned) {

@@ -15,9 +15,11 @@ import { logger } from "../logger";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const BASE_URL = process.env.EXPLORIUM_BASE_URL ?? "https://api.explorium.ai/v1";
-const API_KEY = process.env.EXPLORIUM_API_KEY ?? "";
-const PARTNER_ID = process.env.EXPLORIUM_PARTNER_ID ?? "";
+const BASE_URL = (
+  process.env.EXPLORIUM_BASE_URL ?? "https://api.explorium.ai/v1"
+).trim();
+const API_KEY = (process.env.EXPLORIUM_API_KEY ?? "").trim();
+const PARTNER_ID = (process.env.EXPLORIUM_PARTNER_ID ?? "").trim();
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RETRIES = 3;
 const RETRY_BASE_MS = 500;

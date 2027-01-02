@@ -23,9 +23,10 @@ import {
 import { distributedCache } from "../utils/distributed-cache";
 import { logger } from "../logger";
 
-const CREDHIVE_API_KEY = process.env.CREDHIVE_API_KEY || "";
-const CREDHIVE_BASE_URL =
-	process.env.CREDHIVE_BASE_URL || "https://api.credhive.in/v1";
+const CREDHIVE_API_KEY = (process.env.CREDHIVE_API_KEY || "").trim();
+const CREDHIVE_BASE_URL = (
+	process.env.CREDHIVE_BASE_URL || "https://api.credhive.in/v1"
+).trim();
 
 // ─── Public Types ─────────────────────────────────────────────────────────────
 

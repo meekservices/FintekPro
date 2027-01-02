@@ -368,14 +368,147 @@ export async function enrichProspectContacts(
 	};
 }
 
+export interface BatchEnrichJobStatus {
+	jobId: string;
+	status: "idle" | "running" | "completed";
+	total: number;
+	processed: number;
+	enriched: number;
+	emailsPopulated: number;
+	mobilesPopulated: number;
+	skipped: number;
+	failed: number;
+	startedAt: string | null;
+	completedAt: string | null;
+	engine_version: string;
+	calculation_timestamp: string;
+}
+
+const activeEnrichJobs = new Map<string, BatchEnrichJobStatus>();
+
+/**
+ * Purpose: Return the current async batch contact-enrichment job status for an agent (or global admin scope).
+ * Inputs: agentId - optional agent UUID.
+ * Outputs: BatchEnrichJobStatus snapshot (defaults to idle if no run yet).
+ * Edge cases: Never throws; safe to poll every 2s.
+ */
+export function getBatchEnrichContactsStatus(
+	agentId?: string,
+): BatchEnrichJobStatus {
+	const key = agentId || "global";
+	const existing = activeEnrichJobs.get(key);
+	if (existing) {
+		return { ...existing, calculation_timestamp: new Date().toISOString() };
+	}
+	return {
+		jobId: "",
+		status: "idle",
+		total: 0,
+		processed: 0,
+		enriched: 0,
+		emailsPopulated: 0,
+		mobilesPopulated: 0,
+		skipped: 0,
+		failed: 0,
+		startedAt: null,
+		completedAt: null,
+		engine_version: ENGINE_VERSION,
+		calculation_timestamp: new Date().toISOString(),
+	};
+}
+
+/**
+ * Purpose: Start an async idempotent background contact-enrichment job and return immediately (<50ms) to prevent 60s HTTP proxy timeouts.
+ * Inputs: opts - optional { agentId?, limit? }.
+ * Outputs: Immediate BatchEnrichJobStatus (status: "running").
+ * Edge cases: If a job is already running for the same key, returns the active job instead of launching a duplicate.
+ */
+export function startAsyncBatchEnrichContacts(
+	opts: { agentId?: string; limit?: number } = {},
+): BatchEnrichJobStatus {
+	const key = opts.agentId || "global";
+	const existing = activeEnrichJobs.get(key);
+	if (existing && existing.status === "running") {
+		return { ...existing };
+	}
+
+	const nowIso = new Date().toISOString();
+	const job: BatchEnrichJobStatus = {
+		jobId: `enrich-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+		status: "running",
+		total: 0,
+		processed: 0,
+		enriched: 0,
+		emailsPopulated: 0,
+		mobilesPopulated: 0,
+		skipped: 0,
+		failed: 0,
+		startedAt: nowIso,
+		completedAt: null,
+		engine_version: ENGINE_VERSION,
+		calculation_timestamp: nowIso,
+	};
+	activeEnrichJobs.set(key, job);
+
+	setImmediate(() => {
+		void batchEnrichMissingContacts({
+			agentId: opts.agentId,
+			limit: opts.limit,
+			onProgress: (snap) => {
+				const cur = activeEnrichJobs.get(key);
+				if (cur && cur.jobId === job.jobId) {
+					Object.assign(cur, snap, {
+						calculation_timestamp: new Date().toISOString(),
+					});
+				}
+			},
+		})
+			.then((summary) => {
+				const cur = activeEnrichJobs.get(key);
+				if (cur && cur.jobId === job.jobId) {
+					cur.status = "completed";
+					cur.total = summary.processed;
+					cur.processed = summary.processed;
+					cur.enriched = summary.enriched;
+					cur.emailsPopulated = summary.emailsPopulated;
+					cur.mobilesPopulated = summary.mobilesPopulated;
+					cur.skipped = summary.skipped;
+					cur.failed = summary.failed;
+					cur.completedAt = new Date().toISOString();
+					cur.calculation_timestamp = cur.completedAt;
+				}
+			})
+			.catch((err) => {
+				const cur = activeEnrichJobs.get(key);
+				if (cur && cur.jobId === job.jobId) {
+					cur.status = "completed";
+					cur.completedAt = new Date().toISOString();
+					cur.calculation_timestamp = cur.completedAt;
+				}
+				logger.error("ASYNC_BATCH_CONTACT_ENRICH_ERROR", {
+					event: "ASYNC_BATCH_CONTACT_ENRICH_ERROR",
+					user_id: key,
+					error: err instanceof Error ? err.message : String(err),
+					status: "error",
+				});
+			});
+	});
+
+	return { ...job };
+}
+
 /**
  * Purpose: Batch-enrich prospect_leads missing a valid email OR usable mobile number (CIN resolved automatically).
- * Inputs: opts - optional { agentId?, limit? }.
+ * Inputs: opts - optional { agentId?, limit?, onProgress? }.
  * Outputs: Aggregate summary with counts, engine_version, and calculation_timestamp.
- * Edge cases: Scoped to assignedTo when agentId is provided; caps limit at 500; paces calls by 200ms.
+ * Edge cases: Runs in concurrent chunks of 3 with 150ms pacing; scoped to assignedTo when agentId is provided.
  */
 export async function batchEnrichMissingContacts(
-	opts: { agentId?: string; limit?: number } = {},
+	opts: {
+		agentId?: string;
+		limit?: number;
+		onProgress?: (snap: Partial<BatchEnrichJobStatus>) => void;
+	} = {},
 ): Promise<{
 	processed: number;
 	enriched: number;
@@ -404,30 +537,67 @@ export async function batchEnrichMissingContacts(
 		.where(whereCond)
 		.limit(limit);
 
+	let processed = 0;
 	let enriched = 0;
 	let emailsPopulated = 0;
 	let mobilesPopulated = 0;
 	let skipped = 0;
 	let failed = 0;
 
-	for (const lead of leadsNeedingEnrichment) {
-		try {
-			const result = await enrichProspectContacts(lead.id);
-			if (result.emailsPopulated) emailsPopulated++;
-			if (result.mobilesPopulated) mobilesPopulated++;
-			if (result.enriched) enriched++;
-			else skipped++;
-			await new Promise((r) => setTimeout(r, 200));
-		} catch (err) {
-			failed++;
-			logger.error("BATCH_CONTACT_ENRICHMENT_ERROR", {
-				event: "BATCH_CONTACT_ENRICHMENT_ERROR",
-				lead_id: lead.id,
-				cin: lead.cin,
-				error: err instanceof Error ? err.message : String(err),
-				retryable: true,
-				status: "error",
-			});
+	opts.onProgress?.({
+		total: leadsNeedingEnrichment.length,
+		processed: 0,
+		enriched: 0,
+		emailsPopulated: 0,
+		mobilesPopulated: 0,
+		skipped: 0,
+		failed: 0,
+	});
+
+	const chunkSize = 3;
+	for (let i = 0; i < leadsNeedingEnrichment.length; i += chunkSize) {
+		const chunk = leadsNeedingEnrichment.slice(i, i + chunkSize);
+		const settled = await Promise.allSettled(
+			chunk.map((lead) => enrichProspectContacts(lead.id)),
+		);
+
+		settled.forEach((outcome, idx) => {
+			processed += 1;
+			if (outcome.status === "fulfilled") {
+				const result = outcome.value;
+				if (result.emailsPopulated) emailsPopulated++;
+				if (result.mobilesPopulated) mobilesPopulated++;
+				if (result.enriched) enriched++;
+				else skipped++;
+			} else {
+				failed++;
+				const lead = chunk[idx];
+				logger.error("BATCH_CONTACT_ENRICHMENT_ERROR", {
+					event: "BATCH_CONTACT_ENRICHMENT_ERROR",
+					lead_id: lead?.id,
+					cin: lead?.cin,
+					error:
+						outcome.reason instanceof Error
+							? outcome.reason.message
+							: String(outcome.reason),
+					retryable: true,
+					status: "error",
+				});
+			}
+		});
+
+		opts.onProgress?.({
+			total: leadsNeedingEnrichment.length,
+			processed,
+			enriched,
+			emailsPopulated,
+			mobilesPopulated,
+			skipped,
+			failed,
+		});
+
+		if (i + chunkSize < leadsNeedingEnrichment.length) {
+			await new Promise((r) => setTimeout(r, 150));
 		}
 	}
 

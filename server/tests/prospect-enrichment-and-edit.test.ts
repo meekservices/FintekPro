@@ -3,6 +3,8 @@ import {
 	normalizeEmailAddress,
 	runDirectorContactPipeline,
 } from "../services/director-contact-logic";
+import { mcaService } from "../services/mca-service";
+import { getBatchEnrichContactsStatus } from "../services/prospect-contact-enricher";
 import {
 	ProspectServiceError,
 	parseCombinedContactCompany,
@@ -134,5 +136,61 @@ describe("Unified prospect edit ID parsing and field validation", () => {
 		expect(validateEditPan("abcde1234f")).toBe("ABCDE1234F");
 		expect(validateEditPan("")).toBeNull();
 		expect(() => validateEditPan("BADPAN")).toThrow(ProspectServiceError);
+	});
+});
+
+describe("MCA nested master data & async batch enrich status", () => {
+	it("extracts email_id and directors/designated_partners from nested company_master_data and llp_master_data", () => {
+		const transform = (
+			mcaService as unknown as {
+				transformMCAResponse: (
+					masterData: Record<string, unknown>,
+					fullData: Record<string, unknown>,
+				) => {
+					emailId?: string;
+					paidUpCapital: number;
+					directors: Array<{ din: string; name: string }>;
+				};
+			}
+		).transformMCAResponse.bind(mcaService);
+
+		const corp = transform(
+			{
+				cin: "U55204KA2006PTC039562",
+				company_name: "ABC International Pvt Ltd",
+				email_id: "info@abcinternational.in",
+				paid_up_capital: "10,00,000",
+			},
+			{
+				"directors/signatory_details": [
+					{ "din/pan": "01234567", name: "Ramesh Rao", designation: "Director" },
+				],
+			},
+		);
+		expect(corp.emailId).toBe("info@abcinternational.in");
+		expect(corp.paidUpCapital).toBe(1000000);
+		expect(corp.directors).toHaveLength(1);
+
+		const llp = transform(
+			{
+				cin: "ADA-3235",
+				company_name: "Sample Advisory LLP",
+			},
+			{
+				llp_master_data: { email_id: "partners@samplellp.in" },
+				designated_partners: [
+					{ din: "07654321", name: "Priya Nair", designation: "Designated Partner" },
+				],
+			},
+		);
+		expect(llp.emailId).toBe("partners@samplellp.in");
+		expect(llp.directors[0].name).toBe("Priya Nair");
+	});
+
+	it("returns idle async batch enrich status snapshot before any run", () => {
+		const status = getBatchEnrichContactsStatus("unseen-agent-id");
+		expect(status.status).toBe("idle");
+		expect(status.total).toBe(0);
+		expect(status.engine_version).toContain("prospect-contact-enricher");
 	});
 });

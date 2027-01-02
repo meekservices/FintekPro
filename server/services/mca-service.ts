@@ -160,7 +160,13 @@ class MCAService {
 				);
 
 				if (response.data?.code === 200 && response.data?.data) {
-					return this.transformMCAResponse(response.data.data, response.data.data);
+					const payloadData = response.data.data;
+					const nestedMaster =
+						payloadData?.company_master_data ||
+						payloadData?.llp_master_data ||
+						payloadData?.master_data ||
+						payloadData;
+					return this.transformMCAResponse(nestedMaster, payloadData);
 				}
 			} catch (modernErr: any) {
 				if (modernErr.response?.status !== 404 && modernErr.response?.data?.code !== 404) {
@@ -191,10 +197,12 @@ class MCAService {
 
 			if (
 				response.data?.code === 200 &&
-				response.data?.data?.company_master_data
+				(response.data?.data?.company_master_data ||
+					response.data?.data?.llp_master_data)
 			) {
 				const data = response.data.data;
-				const masterData = data.company_master_data;
+				const masterData =
+					data.company_master_data || data.llp_master_data;
 
 				return this.transformMCAResponse(masterData, data);
 			}
@@ -375,15 +383,21 @@ class MCAService {
 			return dateStr;
 		};
 
-		// Parse directors
+		// Parse directors (supports corporate master data and LLP designated partners)
+		const rawDirectors =
+			fullData["directors/signatory_details"] ||
+			fullData.directors ||
+			fullData.designated_partners ||
+			masterData.directors ||
+			[];
 		const directors: MCADirector[] = (
-			fullData["directors/signatory_details"] || []
+			Array.isArray(rawDirectors) ? rawDirectors : []
 		).map((d: any) => ({
-			din: d["din/pan"] || "",
+			din: d["din/pan"] || d.din || "",
 			name: d.name || "",
 			designation: d.designation || "",
 			beginDate: parseDate(d.begin_date),
-			endDate: d.end_date !== "-" ? parseDate(d.end_date) : undefined,
+			endDate: d.end_date && d.end_date !== "-" ? parseDate(d.end_date) : undefined,
 		}));
 
 		// Parse charges
@@ -449,7 +463,13 @@ class MCAService {
 			rocCode: masterData.company_roc_code || masterData.roc_code || "",
 			registeredAddress:
 				masterData.registered_office_address || masterData.registered_address || "",
-			emailId: masterData.email_id || masterData.email,
+			emailId:
+				masterData.email_id ||
+				masterData.email ||
+				masterData.company_email ||
+				fullData?.company_master_data?.email_id ||
+				fullData?.llp_master_data?.email_id ||
+				fullData?.email_id,
 			authorizedCapital: parseNumber(
 				masterData.authorized_capital ?? masterData["authorised_capital(rs)"],
 			),
