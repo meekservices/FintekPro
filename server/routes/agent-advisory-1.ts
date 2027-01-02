@@ -446,10 +446,11 @@ export function registerAgentAdvisoryPart1Routes(app: Express) {
 							.limit(500),
 					]);
 
-					// 1. Hand-picked / manual / referral agent leads first
+					// 1. Hand-picked / manual / referral agent leads first (preserve distinct family members sharing a phone)
 					const formattedAgentLeads: any[] = [];
 					for (const l of manualLeads) {
-						if (hasSeen(l.phone, l.email, l.name)) continue;
+						const nameKey = normalizeName(l.name);
+						if (nameKey && seenNames.has(nameKey)) continue;
 						registerKeys(l.phone, l.email, l.name);
 						const nameParts = (l.name || "").trim().split(/\s+/);
 						const firstName = nameParts[0] || l.name || "Lead";

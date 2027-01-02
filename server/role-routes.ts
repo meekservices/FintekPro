@@ -1163,11 +1163,18 @@ export function registerRoleRoutes(app: Express) {
 			}
 
 			for (const l of manualLeads) {
-				addIfUnique(result, {
+				const nKey = normalizeName(l.name);
+				if (nKey && seenNames.has(nKey)) continue;
+				const pKey = normalizePhone(l.phone);
+				const eKey = normalizeEmail(l.email);
+				if (pKey) seenPhones.add(pKey);
+				if (eKey) seenEmails.add(eKey);
+				if (nKey) seenNames.add(nKey);
+				result.push({
 					id: l.id,
 					name: l.name || "Unknown",
+					pan: "",
 					email: l.email || "",
-					mobile: l.phone || "",
 					isProspect: true,
 					source: l.source || "manual",
 				});

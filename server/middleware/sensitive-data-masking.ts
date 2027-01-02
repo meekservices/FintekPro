@@ -80,6 +80,29 @@ const FINANCIAL_NUMERIC_FIELDS = new Set([
 ]);
 
 /**
+ * Structured telephone/WhatsApp fields where 12-digit Indian E.164 numbers
+ * (e.g. +919876543210 / 919876543210) must NOT be misclassified as 12-digit Aadhaar.
+ * PAN masking still applies to these fields defensively.
+ */
+const PHONE_NUMBER_FIELDS = new Set([
+	"phone",
+	"mobile",
+	"primarymobile",
+	"primary_mobile",
+	"contactphone",
+	"contact_phone",
+	"prospectmobile",
+	"prospect_mobile",
+	"clientmobile",
+	"client_mobile",
+	"whatsapp",
+	"whatsappnumber",
+	"whatsapp_number",
+	"telephone",
+	"tel",
+]);
+
+/**
  * Masks bank account numbers, IBANs, SSNs/TINs, and passport numbers
  * keeping only the last 4 visible characters.
  */
@@ -188,8 +211,12 @@ export function maskSensitiveFields(obj: any, visited = new WeakSet()): any {
 				!SENSITIVE_FIELD_NAMES.includes(lowerKey) &&
 				!FINANCIAL_NUMERIC_FIELDS.has(lowerKey)
 			) {
-				// Mask patterns in unstructured string values (never corrupt numeric financial fields)
-				obj[key] = maskSensitiveStrings(obj[key]);
+				// Mask patterns in unstructured string values (never corrupt numeric financial fields
+				// or misclassify 12-digit +91 Indian phone numbers as Aadhaar)
+				obj[key] = maskSensitiveStrings(
+					obj[key],
+					!PHONE_NUMBER_FIELDS.has(lowerKey),
+				);
 			}
 		}
 	}
@@ -201,7 +228,7 @@ export function maskSensitiveFields(obj: any, visited = new WeakSet()): any {
  * Masks PAN and Aadhaar patterns found in string values
  * This catches unstructured data that might contain these numbers
  */
-function maskSensitiveStrings(str: string): string {
+function maskSensitiveStrings(str: string, maskAadhaarPattern = true): string {
 	if (!str || typeof str !== "string") return str;
 
 	let result = str;
@@ -210,7 +237,9 @@ function maskSensitiveStrings(str: string): string {
 	result = result.replace(PAN_PATTERN, (pan) => maskPAN(pan));
 
 	// Mask Aadhaar patterns (12 consecutive digits, optionally with spaces/dashes)
-	result = result.replace(AADHAAR_PATTERN, (aadhaar) => maskAadhaar(aadhaar));
+	if (maskAadhaarPattern) {
+		result = result.replace(AADHAAR_PATTERN, (aadhaar) => maskAadhaar(aadhaar));
+	}
 
 	return result;
 }

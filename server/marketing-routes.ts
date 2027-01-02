@@ -3129,6 +3129,7 @@ export function registerMarketingRoutes(app: Express) {
 						phone: l.phone || null,
 						status: l.stage || "prospect",
 						source: "prospect" as const,
+						isAgentLead: true,
 					})),
 					...ownProspects.map((p) => ({
 						id: p.id,
@@ -3137,6 +3138,7 @@ export function registerMarketingRoutes(app: Express) {
 						phone: p.mobile || null,
 						status: p.state || "prospect",
 						source: "prospect" as const,
+						isAgentLead: false,
 					})),
 					...assignedLeads.map((p) => ({
 						id: p.id,
@@ -3145,6 +3147,7 @@ export function registerMarketingRoutes(app: Express) {
 						phone: p.primaryMobile || null,
 						status: p.status || "active",
 						source: "prospect" as const,
+						isAgentLead: false,
 					})),
 					...proposalRows.map((p) => ({
 						id: p.id,
@@ -3153,10 +3156,13 @@ export function registerMarketingRoutes(app: Express) {
 						phone: p.prospectMobile || null,
 						status: p.status || "prospect",
 						source: "prospect" as const,
+						isAgentLead: false,
 					})),
 				];
 
 				// Deduplicate by normalized phone, email, and name — matching Lead Pipeline.
+				// Hand-picked agentLeads only skip on duplicate normalized name so distinct
+				// family/household members sharing a phone number are preserved (36/36).
 				// Unreachable contacts are preserved so the UI's "Hide unreachable" toggle works
 				// and partners can add missing emails inline.
 				const isMaskedPhone = (ph: string | null) =>
@@ -3164,7 +3170,8 @@ export function registerMarketingRoutes(app: Express) {
 				const seenPhones = new Set<string>();
 				const seenEmails = new Set<string>();
 				const seenNames = new Set<string>();
-				const deduplicated: typeof raw = [];
+				const deduplicated: Array<Omit<(typeof raw)[number], "isAgentLead">> =
+					[];
 
 				for (const contact of raw) {
 					const phoneKey =
@@ -3176,19 +3183,24 @@ export function registerMarketingRoutes(app: Express) {
 							: "";
 					const emailKey = (contact.email || "").trim().toLowerCase();
 					const nameKey = (contact.name || "").trim().toLowerCase();
+					const isAgentLead =
+						"isAgentLead" in contact && contact.isAgentLead === true;
 
-					if (
-						(phoneKey && seenPhones.has(phoneKey)) ||
-						(emailKey && seenEmails.has(emailKey)) ||
-						(nameKey && seenNames.has(nameKey))
-					) {
+					const isDuplicate = isAgentLead
+						? !!nameKey && seenNames.has(nameKey)
+						: (!!phoneKey && seenPhones.has(phoneKey)) ||
+							(!!emailKey && seenEmails.has(emailKey)) ||
+							(!!nameKey && seenNames.has(nameKey));
+
+					if (isDuplicate) {
 						continue;
 					}
 
 					if (phoneKey) seenPhones.add(phoneKey);
 					if (emailKey) seenEmails.add(emailKey);
 					if (nameKey) seenNames.add(nameKey);
-					deduplicated.push(contact);
+					const { isAgentLead: _omit, ...publicContact } = contact as (typeof raw)[number] & { isAgentLead?: boolean };
+					deduplicated.push(publicContact);
 				}
 
 				res.json(deduplicated);

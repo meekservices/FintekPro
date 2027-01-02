@@ -5126,9 +5126,10 @@ class AgentProspectWizardService {
 			unified.push(p);
 		}
 
-		// 2. Hand-picked / manual / referral agent leads
+		// 2. Hand-picked / manual / referral agent leads (preserve distinct family members sharing a phone)
 		for (const l of manualLeads) {
-			if (hasSeen(l.phone, l.email, l.name)) continue;
+			const nKey = normalizeName(l.name);
+			if (nKey && seenNames.has(nKey)) continue;
 			registerKeys(l.phone, l.email, l.name);
 			unified.push({
 				id: l.id,

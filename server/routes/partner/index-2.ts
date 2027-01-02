@@ -762,7 +762,14 @@ export function registerPartnerPortalPart2Routes(app: Express): void {
 				}
 
 				for (const l of manualLeads) {
-					addIfUnique({
+					const nKey = normalizeName(l.name);
+					if (nKey && seenNames.has(nKey)) continue;
+					const pKey = normalizePhone(l.phone);
+					const eKey = normalizeEmail(l.email);
+					if (pKey) seenPhones.add(pKey);
+					if (eKey) seenEmails.add(eKey);
+					if (nKey) seenNames.add(nKey);
+					result.push({
 						id: l.id,
 						name: l.name || "Lead",
 						email: l.email || "",

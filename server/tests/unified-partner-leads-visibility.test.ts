@@ -33,11 +33,14 @@ function unifyContacts(inputs: UnifiedContactInput[]): UnifiedContactInput[] {
 		const eKey = normalizeEmail(c.email);
 		const nKey = normalizeName(c.name);
 
-		if (
-			(pKey && seenPhones.has(pKey)) ||
-			(eKey && seenEmails.has(eKey)) ||
-			(nKey && seenNames.has(nKey))
-		) {
+		const isDuplicate =
+			c.source === "agent_lead"
+				? !!nKey && seenNames.has(nKey)
+				: (!!pKey && seenPhones.has(pKey)) ||
+					(!!eKey && seenEmails.has(eKey)) ||
+					(!!nKey && seenNames.has(nKey));
+
+		if (isDuplicate) {
 			continue;
 		}
 
@@ -145,7 +148,7 @@ describe("unified partner leads & prospects visibility deduplication", () => {
 			},
 			{
 				id: "al-1",
-				name: "Kiran K",
+				name: "kiran kumar",
 				email: "other@example.com",
 				phone: "9876543210",
 				source: "agent_lead",
@@ -169,5 +172,54 @@ describe("unified partner leads & prospects visibility deduplication", () => {
 		expect(unified).toHaveLength(2);
 		expect(unified[0].id).toBe("u-1");
 		expect(unified[1].id).toBe("al-2");
+	});
+
+	it("preserves distinct family members in agent_leads sharing a household phone number (36/36)", () => {
+		const agentLeads: UnifiedContactInput[] = [
+			{
+				id: "al-a1",
+				name: "ANIRUDDH AITHAL",
+				email: "aniruddh@example.com",
+				phone: "9811112222",
+				source: "agent_lead",
+			},
+			{
+				id: "al-a2",
+				name: "SACHIDANANADA AITHAL",
+				email: "sachi@example.com",
+				phone: "9811112222",
+				source: "agent_lead",
+			},
+			{
+				id: "al-v1",
+				name: "DILIP VORA",
+				email: "dilip@example.com",
+				phone: "9822223333",
+				source: "agent_lead",
+			},
+			{
+				id: "al-v2",
+				name: "MITAL DILIPBHAI VORA",
+				email: "mital@example.com",
+				phone: "9822223333",
+				source: "agent_lead",
+			},
+		];
+		const prospectDuplicate: UnifiedContactInput = {
+			id: "pc-dup",
+			name: "Vora Household",
+			email: null,
+			phone: "9822223333",
+			source: "prospect_client",
+		};
+
+		const unified = unifyContacts([...agentLeads, prospectDuplicate]);
+		expect(unified).toHaveLength(4);
+		expect(unified.map((u) => u.name)).toEqual([
+			"ANIRUDDH AITHAL",
+			"SACHIDANANADA AITHAL",
+			"DILIP VORA",
+			"MITAL DILIPBHAI VORA",
+		]);
 	});
 });

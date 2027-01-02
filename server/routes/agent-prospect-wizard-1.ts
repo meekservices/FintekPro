@@ -658,7 +658,8 @@ router.get(
 			}
 
 			for (const l of manualRows) {
-				if (hasSeen(l.phone, l.email, l.name)) continue;
+				const nKey = normalizeName(l.name);
+				if (nKey && seenNames.has(nKey)) continue;
 				registerKeys(l.phone, l.email, l.name);
 				const cs = Number(l.score ?? 60);
 				const potVal = Number(l.potentialValue) || 0;
