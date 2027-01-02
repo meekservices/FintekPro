@@ -68,19 +68,13 @@ import {
 	AdminThemeSettings,
 	InstitutionalData,
 	AdminInstrumentLifecycle,
-	MarketingDashboard,
-	FestivalMarketing,
-	EmailCampaigns,
-	WhatsAppCampaigns,
 	WhatsAppSetup,
-	SMSCampaigns,
 	SmsInbox,
 	LeadProspecting,
 	McaIntelligence,
 	McaCompanyProfile,
 	ProspectAnalytics,
 	ClientIntelligence,
-	MarketingAnalytics,
 	AgentBulkCommunication,
 	AgentPerformanceDashboard,
 	DemoProposalsTracking,
@@ -469,32 +463,16 @@ export function AdminRoutes() {
 				)}
 			</Route>
 			<Route path="/admin/marketing-dashboard">
-				{() => (
-					<AdminLayout>
-						<MarketingDashboard />
-					</AdminLayout>
-				)}
+				{() => <Redirect to="/admin/bulk-communication?tab=dashboard" />}
 			</Route>
 			<Route path="/admin/festival-marketing">
-				{() => (
-					<AdminLayout>
-						<FestivalMarketing />
-					</AdminLayout>
-				)}
+				{() => <Redirect to="/admin/bulk-communication?tab=festivals" />}
 			</Route>
 			<Route path="/admin/email-campaigns">
-				{() => (
-					<AdminLayout>
-						<EmailCampaigns />
-					</AdminLayout>
-				)}
+				{() => <Redirect to="/admin/bulk-communication?tab=campaigns" />}
 			</Route>
 			<Route path="/admin/whatsapp-campaigns">
-				{() => (
-					<AdminLayout>
-						<WhatsAppCampaigns />
-					</AdminLayout>
-				)}
+				{() => <Redirect to="/admin/bulk-communication?tab=campaigns" />}
 			</Route>
 			<Route path="/admin/whatsapp-setup">
 				{() => (
@@ -504,11 +482,7 @@ export function AdminRoutes() {
 				)}
 			</Route>
 			<Route path="/admin/sms-campaigns">
-				{() => (
-					<AdminLayout>
-						<SMSCampaigns />
-					</AdminLayout>
-				)}
+				{() => <Redirect to="/admin/bulk-communication?tab=campaigns" />}
 			</Route>
 			<Route path="/admin/sms-inbox">
 				{() => (
@@ -560,11 +534,7 @@ export function AdminRoutes() {
 				)}
 			</Route>
 			<Route path="/admin/marketing-analytics">
-				{() => (
-					<AdminLayout>
-						<MarketingAnalytics />
-					</AdminLayout>
-				)}
+				{() => <Redirect to="/admin/bulk-communication?tab=dashboard" />}
 			</Route>
 			<Route path="/admin/agent-performance">
 				{() => (

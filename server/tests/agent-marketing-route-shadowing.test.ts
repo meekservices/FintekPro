@@ -103,3 +103,77 @@ describe("agent :agentId/clients route-shadowing guard (Express 5)", () => {
 		expect(requireAgentCalls).toBe(before + 1);
 	});
 });
+
+describe("registerAgentCampaignRoutes consolidated route registration", () => {
+	it("mounts preview, status, analytics, and channel routes without a dead :channel stub", async () => {
+		const { registerAgentCampaignRoutes } = await import(
+			"../routes/marketing/agent-campaigns-routes"
+		);
+		const testApp = express();
+		registerAgentCampaignRoutes(testApp);
+
+		const stack = (
+			testApp as unknown as {
+				router?: {
+					stack?: Array<{
+						route?: { path: string; methods: Record<string, boolean> };
+					}>;
+				};
+				_router?: {
+					stack?: Array<{
+						route?: { path: string; methods: Record<string, boolean> };
+					}>;
+				};
+			}
+		).router?.stack ??
+			(
+				testApp as unknown as {
+					_router?: {
+						stack?: Array<{
+							route?: { path: string; methods: Record<string, boolean> };
+						}>;
+					};
+				}
+			)._router?.stack ??
+			[];
+
+		const routes = stack
+			.filter((l) => l.route)
+			.map((l) => ({
+				path: l.route!.path,
+				methods: Object.keys(l.route!.methods).sort(),
+			}));
+
+		expect(routes).toContainEqual({
+			path: "/api/agent/campaigns/preview",
+			methods: ["post"],
+		});
+		expect(routes).toContainEqual({
+			path: "/api/agent/campaigns",
+			methods: ["get"],
+		});
+		expect(routes).toContainEqual({
+			path: "/api/agent/campaigns/:id/status",
+			methods: ["get"],
+		});
+		expect(routes).toContainEqual({
+			path: "/api/agent/campaigns/:campaignId/sync-analytics",
+			methods: ["post"],
+		});
+		expect(routes).toContainEqual({
+			path: "/api/agent/campaigns/whatsapp",
+			methods: ["post"],
+		});
+		expect(routes).toContainEqual({
+			path: "/api/agent/campaigns/email",
+			methods: ["post"],
+		});
+		expect(routes).toContainEqual({
+			path: "/api/agent/campaigns/sms",
+			methods: ["post"],
+		});
+		expect(
+			routes.some((r) => r.path === "/api/agent/campaigns/:channel"),
+		).toBe(false);
+	});
+});

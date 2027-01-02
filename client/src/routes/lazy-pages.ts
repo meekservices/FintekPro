@@ -1027,24 +1027,9 @@ export const MultibrokerEarnings = lazyWithRetry(
 	() => import("@/pages/admin/multibroker-earnings"),
 );
 
-// ─── Marketing & CRM ─────────────────────────────────────────────────────────
-export const MarketingDashboard = lazyWithRetry(
-	() => import("@/pages/admin/marketing-dashboard"),
-);
-export const FestivalMarketing = lazyWithRetry(
-	() => import("@/pages/admin/festival-marketing"),
-);
-export const EmailCampaigns = lazyWithRetry(
-	() => import("@/pages/admin/email-campaigns"),
-);
-export const WhatsAppCampaigns = lazyWithRetry(
-	() => import("@/pages/admin/whatsapp-campaigns"),
-);
+// ─── Marketing & CRM (consolidated into Marketing Studio) ────────────────────
 export const WhatsAppSetup = lazyWithRetry(
 	() => import("@/pages/admin/whatsapp-setup"),
-);
-export const SMSCampaigns = lazyWithRetry(
-	() => import("@/pages/admin/sms-campaigns"),
 );
 export const SmsInbox = lazyWithRetry(() => import("@/pages/admin/sms-inbox"));
 export const LeadProspecting = lazyWithRetry(
@@ -1061,9 +1046,6 @@ export const ProspectAnalytics = lazyWithRetry(
 );
 export const ClientIntelligence = lazyWithRetry(
 	() => import("@/pages/admin/client-intelligence"),
-);
-export const MarketingAnalytics = lazyWithRetry(
-	() => import("@/pages/admin/marketing-analytics"),
 );
 export const AgentPerformanceDashboard = lazyWithRetry(
 	() => import("@/pages/admin/agent-performance"),

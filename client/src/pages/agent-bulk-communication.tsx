@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { lazy, Suspense, useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
 	Card,
@@ -142,8 +142,36 @@ interface RecipientFilter {
 
 const CHART_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ef4444"];
 
+const FestivalGreetingPreview = lazy(
+	() => import("@/pages/agent/festival-greeting-preview"),
+);
+
+type StudioTab =
+	| "dashboard"
+	| "campaigns"
+	| "festivals"
+	| "posters"
+	| "xray-magnet"
+	| "flash-broadcasts";
+
+const VALID_STUDIO_TABS = new Set<StudioTab>([
+	"dashboard",
+	"campaigns",
+	"festivals",
+	"posters",
+	"xray-magnet",
+	"flash-broadcasts",
+]);
+
 export default function AgentBulkCommunication() {
 	const { toast } = useToast();
+	const [activeStudioTab, setActiveStudioTab] = useState<StudioTab>(() => {
+		if (typeof window === "undefined") return "dashboard";
+		const param = new URLSearchParams(window.location.search).get(
+			"tab",
+		) as StudioTab | null;
+		return param && VALID_STUDIO_TABS.has(param) ? param : "dashboard";
+	});
 	const [isWizardOpen, setIsWizardOpen] = useState(false);
 	const [wizardStep, setWizardStep] = useState(1);
 	const [selectedChannel, setSelectedChannel] = useState<
@@ -768,17 +796,66 @@ export default function AgentBulkCommunication() {
 		return messageContent;
 	};
 
+	const selectedRecipientObjects = useMemo(
+		() =>
+			selectedRecipients.map((id) => {
+				const client = filteredClients.find((c) => c.id === id);
+				return {
+					id: client?.id,
+					phone: client?.phone,
+					email: client?.email,
+					firstName: client?.firstName,
+					lastName: client?.lastName,
+				};
+			}),
+		[selectedRecipients, filteredClients],
+	);
+
+	const previewTemplateKey =
+		selectedChannel === "whatsapp"
+			? selectedTemplate?.id || selectedTemplate?.name || campaignName || "default"
+			: selectedChannel === "email"
+				? emailSubject || campaignName || "default"
+				: campaignName || "default";
+
+	const { data: guardrailPreviewRes, isFetching: previewLoading } = useQuery<{
+		success: boolean;
+		data?: {
+			totalRecipients: number;
+			eligibleCount: number;
+			skippedUnreachable: number;
+			skippedOptOuts: number;
+			skippedDuplicates24h: number;
+			skippedFrequencyCap: number;
+			quietHoursActive: boolean;
+			nextAllowedWindowIst: string | null;
+		};
+	}>({
+		queryKey: [
+			"/api/agent/campaigns/preview",
+			selectedChannel,
+			previewTemplateKey,
+			selectedRecipients.join(","),
+		],
+		queryFn: async () => {
+			const res = await authedFetch("/api/agent/campaigns/preview", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					channel: selectedChannel,
+					templateKey: previewTemplateKey,
+					recipients: selectedRecipientObjects,
+				}),
+			});
+			if (!res.ok) return { success: false };
+			return res.json();
+		},
+		enabled:
+			isWizardOpen && wizardStep === 5 && selectedRecipients.length > 0,
+	});
+
 	const handleSubmitCampaign = () => {
-		const recipients = selectedRecipients.map((id) => {
-			const client = filteredClients.find((c) => c.id === id);
-			return {
-				id: client?.id,
-				phone: client?.phone,
-				email: client?.email,
-				firstName: client?.firstName,
-				lastName: client?.lastName,
-			};
-		});
+		const recipients = selectedRecipientObjects;
 
 		const payload: any = {
 			name: campaignName,
@@ -1554,6 +1631,78 @@ export default function AgentBulkCommunication() {
 
 											<Separator className="bg-muted" />
 
+											{/* Live Guardrail Dry-Run Preview */}
+											<div className="rounded-lg border border-border bg-muted/30 p-3 text-sm space-y-2">
+												<div className="flex items-center justify-between gap-2">
+													<span className="font-medium text-foreground flex items-center gap-1.5">
+														<Info className="h-4 w-4 text-emerald-500" />
+														Guardrail Dry-Run Check
+													</span>
+													{previewLoading ? (
+														<Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+													) : guardrailPreviewRes?.data ? (
+														<Badge
+															variant={
+																guardrailPreviewRes.data.eligibleCount > 0
+																	? "default"
+																	: "secondary"
+															}
+															className={
+																guardrailPreviewRes.data.eligibleCount > 0
+																	? "bg-emerald-600"
+																	: ""
+															}
+														>
+															{guardrailPreviewRes.data.eligibleCount} /{" "}
+															{guardrailPreviewRes.data.totalRecipients} eligible
+														</Badge>
+													) : null}
+												</div>
+												{guardrailPreviewRes?.data && (
+													<div className="space-y-1 text-xs text-muted-foreground">
+														<div className="flex flex-wrap gap-x-4 gap-y-1">
+															<span>
+																Unreachable:{" "}
+																<strong className="text-foreground">
+																	{guardrailPreviewRes.data.skippedUnreachable}
+																</strong>
+															</span>
+															<span>
+																Opted-out:{" "}
+																<strong className="text-foreground">
+																	{guardrailPreviewRes.data.skippedOptOuts}
+																</strong>
+															</span>
+															<span>
+																24h duplicates:{" "}
+																<strong className="text-foreground">
+																	{guardrailPreviewRes.data.skippedDuplicates24h}
+																</strong>
+															</span>
+															<span>
+																Weekly cap:{" "}
+																<strong className="text-foreground">
+																	{guardrailPreviewRes.data.skippedFrequencyCap}
+																</strong>
+															</span>
+														</div>
+														{guardrailPreviewRes.data.quietHoursActive &&
+															scheduleType === "now" && (
+																<div className="flex items-center gap-1.5 text-amber-500 pt-1">
+																	<Clock className="h-3.5 w-3.5 flex-shrink-0" />
+																	<span>
+																		IST Quiet Hours (9 PM–9 AM): will
+																		auto-schedule for 9:00 AM IST to protect
+																		WhatsApp quality rating.
+																	</span>
+																</div>
+															)}
+													</div>
+												)}
+											</div>
+
+											<Separator className="bg-muted" />
+
 											<div>
 												<span className="text-muted-foreground text-sm">
 													Message Preview:
@@ -1688,7 +1837,19 @@ export default function AgentBulkCommunication() {
 				</Dialog>
 			</div>
 
-			<Tabs defaultValue="dashboard" className="space-y-6">
+			<Tabs
+				value={activeStudioTab}
+				onValueChange={(val) => {
+					const next = val as StudioTab;
+					setActiveStudioTab(next);
+					if (typeof window !== "undefined") {
+						const url = new URL(window.location.href);
+						url.searchParams.set("tab", next);
+						window.history.replaceState({}, "", url.toString());
+					}
+				}}
+				className="space-y-6"
+			>
 				<TabsList className="bg-card border-border flex flex-wrap h-auto p-1 gap-1">
 					<TabsTrigger
 						value="dashboard"
@@ -1705,6 +1866,14 @@ export default function AgentBulkCommunication() {
 					>
 						<MessageSquare className="mr-2 h-4 w-4" />
 						Campaigns
+					</TabsTrigger>
+					<TabsTrigger
+						value="festivals"
+						className="data-[state=active]:bg-emerald-600"
+						data-testid="tab-festivals"
+					>
+						<Calendar className="mr-2 h-4 w-4 text-rose-400" />
+						Festivals &amp; Occasions
 					</TabsTrigger>
 					<TabsTrigger
 						value="posters"
@@ -1731,6 +1900,21 @@ export default function AgentBulkCommunication() {
 						Market Flash Broadcasts
 					</TabsTrigger>
 				</TabsList>
+
+				<TabsContent value="festivals" className="space-y-6">
+					<Suspense
+						fallback={
+							<div className="flex items-center justify-center py-16">
+								<Loader2 className="h-6 w-6 animate-spin text-emerald-500 mr-2" />
+								<span className="text-sm text-muted-foreground">
+									Loading Festival Greetings...
+								</span>
+							</div>
+						}
+					>
+						<FestivalGreetingPreview />
+					</Suspense>
+				</TabsContent>
 
 				<TabsContent value="dashboard" className="space-y-6">
 					<div className="grid gap-4 md:grid-cols-4">

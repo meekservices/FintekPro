@@ -114,6 +114,7 @@ import prospectWizardRoutes_w3_1_1_2 from "./routes/agent-prospect-wizard-3-1-1-
 import { registerAgentCapitalGainPart1Part2Routes } from "./routes/agent-capital-gains-1-2";
 import { registerAgentCapitalGainPart1Routes } from "./routes/agent-capital-gains-1";
 import { registerAgentCapitalGainPart2Part2Routes } from "./routes/agent-capital-gains-2-2";
+import { registerAgentCampaignRoutes } from "./routes/marketing/agent-campaigns-routes";
 import { registerAgentAdvisoryPart1Routes } from "./routes/agent-advisory-1";
 import { registerAgentAdvisoryPart2Routes } from "./routes/agent-advisory-2";
 import { registerAgentAdvisoryPart3Routes } from "./routes/agent-advisory-3";
@@ -449,6 +450,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	registerAgentCapitalGainPart1Part2Routes(app);
 	registerAgentCapitalGainPart1Routes(app);
 	registerAgentCapitalGainPart2Part2Routes(app);
+	registerAgentCampaignRoutes(app);
 	registerAgentAdvisoryPart1Routes(app);
 	registerAgentAdvisoryPart2Routes(app);
 	registerAgentAdvisoryPart3Routes(app);
